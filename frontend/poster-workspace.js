@@ -16,7 +16,14 @@ window.PosterWorkspace = (() => {
     return {
         saveCopy: draft=>run("readwrite",s=>s.add({id:crypto.randomUUID(),title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft})),
         get: id=>run("readonly",s=>s.get(id)),
-        update: (id,draft)=>run("readwrite",s=>s.put({id,title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft})),
+        update: (id,draft)=>run("readwrite",s=>{
+            const request=s.get(id);
+            request.onsuccess=()=>{
+                if(!request.result){s.transaction.abort();return;}
+                s.put({id,title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft});
+            };
+            return request;
+        }),
         list: ()=>run("readonly",s=>s.getAll()),
         remove: id=>run("readwrite",s=>s.delete(id))
     };
