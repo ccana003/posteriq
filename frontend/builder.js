@@ -49,6 +49,21 @@
             if (saved) { doc = C.validateImport(saved); selected = doc.sections[0]?.id || null; }
             $("saveStatus").textContent = saved ? "Draft restored from this device" : "Drafts save on this browser and device";
         } catch { $("saveStatus").textContent = "Browser storage unavailable — use Save editable draft"; }
+        const requested = new URLSearchParams(location.search).get("workspace");
+        if (requested) {
+            try {
+                const record = await PosterWorkspace.get(requested);
+                if (!record) throw new Error("Saved poster not found.");
+                if (confirm("Open this workspace poster in the builder? Your current device draft may be replaced when you edit. Cancel to keep it.")) {
+                    doc = C.validateImport(record.draft);
+                    selected = doc.sections[0]?.id || null;
+                    workspaceId = requested;
+                    $("updateWorkspace").hidden = false;
+                    $("saveStatus").textContent = "Workspace copy opened";
+                }
+            } catch (error) { message(error.message, true); }
+            history.replaceState(null, "", location.pathname);
+        }
         syncSetup(); renderAll(); preloadImages();
     }
     function syncSetup() {
@@ -553,6 +568,14 @@
     $("closeTemplateDialog").addEventListener("click",()=>$("templateDialog").close());
     function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
     // Explicit local workspace copy; never sends research data to an unauthenticated API.
+    let workspaceId = null;
+    $("updateWorkspace")?.addEventListener("click", async () => {
+        if (!workspaceId) return;
+        try {
+            await PosterWorkspace.update(workspaceId, C.validateImport(structuredClone(doc)));
+            message("Workspace poster updated on this browser.");
+        } catch (error) { message(error.message, true); }
+    });
     $("saveWorkspaceCopy")?.addEventListener("click", async () => {
         try {
             await PosterWorkspace.saveCopy(C.validateImport(structuredClone(doc)));
@@ -577,10 +600,10 @@
         const file=event.target.files[0];if(!file)return;
         try{if(file.size>10*1024*1024)throw new Error("The draft file must be under 10 MB.");const candidate=C.validateImport(JSON.parse(await file.text()));
             if(doc.sections.length&&!confirm("Replace the current poster with this draft? Save a backup first if needed."))return;
-            doc=candidate;selected=doc.sections[0]?.id||null;images.clear();changed();syncSetup();renderAll();preloadImages();$("consistencyResults").hidden=true;message("Editable draft opened.");
+            workspaceId=null;if($("updateWorkspace"))$("updateWorkspace").hidden=true;doc=candidate;selected=doc.sections[0]?.id||null;images.clear();changed();syncSetup();renderAll();preloadImages();$("consistencyResults").hidden=true;message("Editable draft opened.");
         }catch(error){message(error.message,true);}finally{event.target.value="";}
     });
-    $("newPoster").addEventListener("click",()=>{if(!confirm("Start a new poster? Save an editable draft first to keep your current work."))return;doc=C.createDocument();selected=null;images.clear();changed();syncSetup();renderAll();$("consistencyResults").hidden=true;message("New poster started.");});
+    $("newPoster").addEventListener("click",()=>{if(!confirm("Start a new poster? Save an editable draft first to keep your current work."))return;workspaceId=null;if($("updateWorkspace"))$("updateWorkspace").hidden=true;doc=C.createDocument();selected=null;images.clear();changed();syncSetup();renderAll();$("consistencyResults").hidden=true;message("New poster started.");});
     $("checkPoster").addEventListener("click",async()=>{
         if(!doc.sections.length||doc.sections.some(s=>!s.approved)){message("Approve each section (or remove unused ones) before reviewing the assembled poster.",true);return;}
         if(!figureImagesReady()){message("Wait for the figure images to load, or replace an unavailable figure before review.",true);return;}
