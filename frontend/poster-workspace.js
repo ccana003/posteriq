@@ -14,13 +14,13 @@ window.PosterWorkspace = (() => {
         }); } finally {db.close();}
     }
     return {
-        saveCopy: draft=>run("readwrite",s=>s.add({id:crypto.randomUUID(),title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft})),
+        saveCopy: (draft,thumbnail)=>run("readwrite",s=>s.add({id:crypto.randomUUID(),title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft,thumbnail})),
         get: id=>run("readonly",s=>s.get(id)),
-        update: (id,draft)=>run("readwrite",s=>{
+        update: (id,draft,thumbnail)=>run("readwrite",s=>{
             const request=s.get(id);
             request.onsuccess=()=>{
                 if(!request.result){s.transaction.abort();return;}
-                s.put({id,title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft});
+                s.put({id,title:draft.title||"Untitled poster",modified:new Date().toISOString(),draft,thumbnail:thumbnail ?? request.result.thumbnail});
             };
             return request;
         }),
