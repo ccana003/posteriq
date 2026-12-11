@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PosterIQ | User Management Preview</title><link rel="stylesheet" href="styles.css?v=10"><style>
+main{max-width:1050px;margin:40px auto;padding:0 24px} .preview{background:#fff4df;padding:16px;border-radius:8px} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:14px;border-bottom:1px solid #ddd} select,button{font:inherit;padding:8px} .panel{margin:24px 0;padding:24px;border:1px solid #ddd;border-radius:12px} .scroll{overflow:auto}
+</style></head><body><header class="site-header"><div class="header-inner"><a class="brand institutional-brand" href="index.html"><img class="ctsi-logo" src="assets/ctsi-logo.jpg" alt="Miami CTSI"><span class="product-brand"><strong>Poster<span>IQ</span></strong><small>Research Poster Tools</small></span></a><span>Development preview</span></div></header>
+<main><h1>User Management</h1><p class="preview">Demonstration only. All accounts are fictional. Changes are temporary and never sent to the API.</p>
+<section class="panel"><label for="actor">Preview as </label><select id="actor"></select><p id="capabilities" aria-live="polite"></p></section>
+<section class="panel" id="management"><h2>Users and permissions</h2><label for="search">Search users</label> <input id="search" type="search"><div class="scroll"><table><thead><tr><th>User</th><th>Role</th><th>Action</th></tr></thead><tbody id="users"></tbody></table></div><p id="status" role="status"></p></section>
+<section class="panel" id="audit"><h2>Permission changes</h2><ol id="events"></ol></section></main>
+<script>
+"use strict";
+const roles=["researcher","guidance_manager","administrator","super_administrator"];
+const labels=["Researcher","Guidance Manager","Administrator","Super Administrator"];
+const users=roles.map((role,i)=>({id:i,email:["researcher","guidance","admin","owner"][i]+"@example.invalid",role}));
+const $=id=>document.getElementById(id);
+function option(value,label){return new Option(label,value)}
+for(const u of users)$("actor").add(option(u.id,u.email));
+$("actor").value="3";
+function allowed(actor,current,next){return roles.includes(next)&&current!==roles[3]&&next!==roles[3]&&(actor===roles[3]||(actor===roles[2]&&roles.indexOf(current)<2&&roles.indexOf(next)<2))}
+function render(){
+const actor=users[Number($("actor").value)], rank=roles.indexOf(actor.role);
+$("capabilities").textContent=labels[rank]+": "+["Build, review and save posters","Researcher access plus Guidance management","Guidance access plus user administration","All permissions and administrator assignments"][rank];
+$("management").hidden=rank<2;$("audit").hidden=rank<2;
+$("users").replaceChildren();
+if(rank<2)return;
+for(const u of users.filter(u=>u.email.includes($("search").value.toLowerCase()))){
+const tr=document.createElement("tr"), name=tr.insertCell(), role=tr.insertCell(), action=tr.insertCell();
+name.textContent=u.email;const select=document.createElement("select");select.setAttribute("aria-label","Role for "+u.email);
+const choices=roles.filter(r=>allowed(actor.role,u.role,r));for(const r of new Set([u.role,...choices]))select.add(option(r,labels[roles.indexOf(r)]));select.value=u.role;select.disabled=!choices.length;role.append(select);
+const button=document.createElement("button");button.textContent="Save";button.disabled=!choices.length;action.append(button);
+button.onclick=()=>{if(!allowed(actor.role,u.role,select.value)||u.role===select.value)return;const li=document.createElement("li");li.textContent=new Date().toLocaleString()+" — "+actor.email+" changed "+u.email+" from "+u.role+" to "+select.value;$("events").prepend(li);u.role=select.value;$("status").textContent="Demo role updated.";render()};
+$("users").append(tr);
+}}
+$("actor").onchange=render;$("search").oninput=render;render();
+</script></body></html>
