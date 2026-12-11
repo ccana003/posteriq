@@ -552,6 +552,13 @@
     });
     $("closeTemplateDialog").addEventListener("click",()=>$("templateDialog").close());
     function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    // Explicit local workspace copy; never sends research data to an unauthenticated API.
+    $("saveWorkspaceCopy")?.addEventListener("click", async () => {
+        try {
+            await PosterWorkspace.saveCopy(C.validateImport(structuredClone(doc)));
+            message("Editable copy saved to My Posters on this browser.");
+        } catch (error) { message(error.message || "Could not save workspace copy.", true); }
+    });
     $("backupDraft").addEventListener("click",()=>{download(new Blob([JSON.stringify(doc,null,2)],{type:"application/json"}),C.exportName(doc,"draft"));backupRevision=doc.revision;message("Editable draft download started. It includes your source notes and figures.");});
     function figureImagesReady() {
         return doc.sections.filter(s=>s.kind==="figure"&&s.approved).every(s=>{
