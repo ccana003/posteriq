@@ -568,17 +568,27 @@
     $("closeTemplateDialog").addEventListener("click",()=>$("templateDialog").close());
     function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
     // Explicit local workspace copy; never sends research data to an unauthenticated API.
+    function workspaceThumbnail() {
+        try {
+            renderPoster();
+            const thumb=document.createElement("canvas");
+            thumb.width=480;
+            thumb.height=Math.max(1,Math.round(480*canvas.height/canvas.width));
+            thumb.getContext("2d").drawImage(canvas,0,0,thumb.width,thumb.height);
+            return thumb.toDataURL("image/jpeg",0.8);
+        } catch { return undefined; }
+    }
     let workspaceId = null;
     $("updateWorkspace")?.addEventListener("click", async () => {
         if (!workspaceId) return;
         try {
-            await PosterWorkspace.update(workspaceId, C.validateImport(structuredClone(doc)));
+            await PosterWorkspace.update(workspaceId, C.validateImport(structuredClone(doc)), workspaceThumbnail());
             message("Workspace poster updated on this browser.");
         } catch (error) { message(error.message, true); }
     });
     $("saveWorkspaceCopy")?.addEventListener("click", async () => {
         try {
-            await PosterWorkspace.saveCopy(C.validateImport(structuredClone(doc)));
+            await PosterWorkspace.saveCopy(C.validateImport(structuredClone(doc)), workspaceThumbnail());
             message("Editable copy saved to My Posters on this browser.");
         } catch (error) { message(error.message || "Could not save workspace copy.", true); }
     });
