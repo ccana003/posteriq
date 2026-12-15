@@ -87,7 +87,7 @@ class AccountIntegration(DisposableStorage):
                                  content_type=response.mimetype, headers={"Access-Control-Allow-Origin": SITE})
         raise AssertionError(f"Unknown route {request.method} {url.path}")
 
-    def open_session(self, oid, path):
+    def open_session(self, oid, path, *, swa_oid=None, swa_tenant=None):
         page = self.browser.new_page()
         page.set_default_timeout(10000)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -106,8 +106,12 @@ class AccountIntegration(DisposableStorage):
                 return self.dispatch(route, url)
             if origin == SITE:
                 if url.path == "/.auth/me":
-                    return route.fulfill(json={"clientPrincipal": {"identityProvider": "aad",
-                        "userDetails": login, "claims": [{"typ": "oid", "val": oid}]}})
+                    namespace = "http://schemas.microsoft.com/identity/claims/"
+                    return route.fulfill(json={"clientPrincipal": {
+                        "identityProvider": "aad", "userDetails": login, "userRoles": ["authenticated"],
+                        "claims": [{"typ": namespace + "objectidentifier", "val": swa_oid or oid},
+                                   {"typ": namespace + "tenantid", "val": swa_tenant or self.tenant},
+                                   {"typ": "preferred_username", "val": login}]}})
                 if url.path == "/.auth/logout":
                     return route.fulfill(body="Signed out", content_type="text/html")
                 name = url.path.lstrip("/")
@@ -156,10 +160,20 @@ class AccountIntegration(DisposableStorage):
 
         page.route("**/*", intercept)
         page.goto(SITE + path)
-        expect(page.locator("#accountGate")).to_be_hidden(timeout=10000)
+        if swa_tenant or swa_oid:
+            reason = "different Microsoft directories" if swa_tenant else "Choose the same Microsoft account"
+            expect(page.locator("#accountStatus")).to_contain_text(reason, timeout=10000)
+            expect(page.locator("main")).to_be_hidden()
+            page.close()
+        else:
+            expect(page.locator("#accountGate")).to_be_hidden(timeout=10000)
         return page
 
     def test_browser_to_blob(self):
+        # Same display address with a mismatched tenant or object must fail before registration.
+        self.open_session(self.author, "/builder.html", swa_tenant=guid())
+        self.open_session(self.author, "/builder.html", swa_oid=guid())
+        self.assertFalse(self.service.get_blob_client("posteriq-users", "registry.json").exists())
         author = self.open_session(self.author, "/builder.html")
         self.assertEqual(self.refreshes, 1)
         expect(author.locator("#guidanceLink")).to_be_hidden()

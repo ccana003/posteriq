@@ -2,22 +2,29 @@
 
 Use `feature/account-integration`. Keep the Static Web App (SWA) and the Linux Python 3.12 Function App separate. This version requires coordinated frontend and backend changes. Test against isolated resources with synthetic data before any main merge or production release.
 
+## What to confirm before creating resources
+
+- Keep the existing Microsoft Web login and API registration. Ask the directory administrator to check the current registrations and delegated consent before requesting any duplicates. Successful SWA sign-in verifies the Web login only. The API needs a separate access token issued for its audience.
+- The current backend uses Flex Consumption. [Deployment slots are unavailable for this plan](https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-slots). For live testing use a separate, approved test Function App and private staging storage. Check for an existing test resource before incurring new Azure charges. A static preview alone does not provision these resources.
+- The current Azure provider restricts browser client IDs. The approved browser application ID must match both the staging provider's allowed client and `POSTERIQ_WEB_CLIENT_ID`. Keep the API audience and issuer tenant restrictions in place. Ask IT whether the existing Web client can support a separate SPA redirect, or whether a dedicated browser client is required. A dedicated client must be explicitly allowed in the test Function App.
+- Do not save environment variables, change authentication, or upload a package on the live Function App to prepare a test. Plan the production transition only after a successful test using the approved registrations.
+
 ## 1. Preserve the working sign-in
 
 Keep the SWA issuer, Web callback `/.auth/login/aad/callback`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` unchanged. For a separate staging site, configure the same tenant's SWA login for that host and register its exact Web callback with IT. Keep the existing employee access policy. Never put a client secret or Function key in static files.
 
-The browser reads `/.auth/me` for the session and sign-in hint. MSAL obtains a separate delegated API access token, using a matching cached account or silent SSO first and an explicit popup if necessary. It checks the tenant and SWA object ID when present, otherwise it matches the SWA sign-in address. If neither is available, check the SWA claim mapping. Sign out clears the app's MSAL cache, signals other tabs and goes through `/.auth/logout`. This signs out of PosterIQ. The organization's wider Microsoft session may remain active.
+The browser reads `/.auth/me` for the session and sign-in hint. MSAL obtains a separate delegated API access token, using a matching cached account or silent SSO first and an explicit popup if necessary. It checks the provider directory and object ID when present, including the full Microsoft claim names ending in `/tenantid` and `/objectidentifier`. A different directory or object blocks access even when the sign-in addresses match. The address is a browser matching hint when the SWA omits the object ID. Only the API's verified tenant and object ID establish ownership. If neither is available, check the SWA claim mapping. Sign out clears the app's MSAL cache, signals other tabs and goes through `/.auth/logout`. This signs out of PosterIQ. The organization's wider Microsoft session may remain active.
 
 ## 2. Entra registrations and consent
 
 - **API registration**. Use a single-tenant registration for the Function App. Set Microsoft Graph manifest `api.requestedAccessTokenVersion` to `2`. In **Expose an API**, use `api://<API application client ID>` and enable the delegated scope `access_as_user`.
-- **Browser registration**. Use a distinct single-tenant public SPA client. Add the exact staging URL `https://<staging-site>/account-auth.html` under **Authentication → Single-page application**. Add each approved host separately. Keep the SWA Web callback in place. Do not enable implicit grants. The SPA requires no secret.
+- **Browser registration**. Use a single-tenant browser client distinct from the API. Preserve any existing Web configuration on a shared client. Add the exact staging URL `https://<staging-site>/account-auth.html` under **Authentication → Single-page application**. Add each approved host separately. Keep the SWA Web callback in place. Use authorization code with PKCE for the SPA. Leave the working Web login settings intact. The SPA requires no secret.
 - In **API permissions**, grant the browser client the API's delegated `access_as_user` permission and obtain tenant consent as required. Restrict the enterprise applications to the approved user population using IT's assignment policy. Tenant membership alone may include guest accounts. Prefer separate staging registrations and storage so test tokens and data cannot be used in production.
 - The Function App must accept the bearer request at the host and pass the Authorization header to Python. The HTTP bindings use Anonymous so a shared Function key is unnecessary. Python validates Microsoft RS256 signatures, lifetime, issuer, v2 audience, tenant, user object ID, authorized browser client and exact delegated scope. Only health and public client configuration are open. No identity headers or SWA roles authorize API calls.
 
 ## 3. Staging Function App settings
 
-Use **Settings → Environment variables → App settings** on the test Function App. Mark settings slot-specific if using slots. Keep existing OpenAI, Document Intelligence and knowledge settings. Enter values privately using Azure settings or Key Vault references.
+Use **Settings → Environment variables → App settings** on the test Function App. Keep existing OpenAI, Document Intelligence and knowledge settings. Enter values privately using Azure settings or Key Vault references.
 
 | Setting | Value |
 | --- | --- |
@@ -29,9 +36,11 @@ Use **Settings → Environment variables → App settings** on the test Function
 | `POSTERIQ_BOOTSTRAP_SUBJECT` | Intended administrator's lowercase **user Object ID** from Entra Users in this tenant. Do not use the application ID, SWA userId or pairwise sub claim |
 | `POSTERIQ_BOOTSTRAP_EMAIL` | Same user's verified sign-in address matching the token's preferred_username, falling back to upn then email |
 
+If the administrator cannot open Entra Users, they can confirm their own directory and object identifiers through the [authenticated SWA profile](https://learn.microsoft.com/en-us/azure/static-web-apps/user-information) after signing in. In `/.auth/me`, confirm `identityProvider` is `aad`, the correct signed-in account and tenant, and the claim whose type ends in `/objectidentifier`. Use its value privately in the bootstrap settings. Do not post the full profile response. This check aids configuration only. The API never accepts a browser-supplied profile as proof of identity.
+
 Create private containers `posteriq-users`, `posteriq-user-posters`, `posters` and `knowledge` in staging. The last two can be overridden with `POSTERIQ_POSTERS_CONTAINER` and `POSTERIQ_KNOWLEDGE_CONTAINER`. Use the existing curated JSON format. Disable public blob access and restrict storage credentials. Remove obsolete `POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES` and old knowledge-only auth settings. They have no effect.
 
-In **Function App → CORS**, allow the exact staging site origin (scheme and host, no trailing slash). Do not use a wildcard. Allow preflight for GET, POST, PATCH, PUT and DELETE with Authorization, Content-Type and If-Match. Cross-origin cookies are unnecessary. Ensure outbound HTTPS to the Microsoft tenant's signing key endpoint. Do not link the Function App as a managed SWA API.
+In **Function App → CORS**, allow the exact staging site origin (scheme and host, no trailing slash). Do not use a wildcard. Allow preflight for GET, POST, PATCH, PUT and DELETE with Authorization, Content-Type and If-Match. Cross-origin cookies are unnecessary. Ensure outbound HTTPS to the Microsoft tenant's signing key endpoint. A new preview needs its own exact origin even when older previews are listed. Do not link the Function App as a managed SWA API.
 
 ## 4. Package and stage
 

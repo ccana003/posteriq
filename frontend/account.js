@@ -47,7 +47,8 @@ window.PosterAccount = (() => {
             } catch {
                 break;
             }
-            if (signedOut || !result.accessToken || result.account?.homeAccountId !== account.homeAccountId) break;
+            if (signedOut || !result.accessToken || !matchesSession(result.account)
+                    || result.account.homeAccountId !== account.homeAccountId) break;
             headers.set("Authorization", "Bearer " + result.accessToken);
             const response = await fetch(base + path, {...options, headers, cache: "no-store",
                 redirect: "error", credentials: "omit"});
@@ -90,12 +91,18 @@ window.PosterAccount = (() => {
         profile = user;
     }
 
+    function sessionClaim(shortName, suffix) {
+        return principal.claims?.find(c => c.typ === shortName || c.typ?.endsWith(suffix))?.val;
+    }
+
     function matchesSession(candidate) {
         if (!candidate || candidate.tenantId !== config.tenant_id) return false;
-        const oid = principal.claims?.find(c => c.typ === "oid" || c.typ?.endsWith("/objectidentifier"))?.val;
-        if (oid) return candidate.localAccountId.toLowerCase() === oid.toLowerCase();
+        // Entra object IDs belong to a particular directory. Match both SWA claims
+        // when present, even if the two accounts display the same sign-in name.
+        const oid = sessionClaim("oid", "/objectidentifier");
+        if (oid) return candidate.localAccountId?.toLowerCase() === oid.toLowerCase();
         const hint = principal.userDetails || "";
-        return hint.includes("@") && candidate.username.toLowerCase() === hint.toLowerCase();
+        return hint.includes("@") && candidate.username?.toLowerCase() === hint.toLowerCase();
     }
 
     async function authenticate(interactive) {
@@ -147,6 +154,11 @@ window.PosterAccount = (() => {
             const response = await fetch(base + "/account/config", {cache: "no-store", redirect: "error"});
             if (!response.ok) throw new Error();
             config = await response.json();
+            const directory = sessionClaim("tid", "/tenantid");
+            if (directory && directory.toLowerCase() !== config.tenant_id) {
+                notice("The website and API use different Microsoft directories. Contact your PosterIQ administrator.");
+                return;
+            }
             client = new msal.PublicClientApplication({
                 auth: {clientId: config.client_id, authority: "https://login.microsoftonline.com/" + config.tenant_id,
                     redirectUri: new URL("account-auth.html", location.href).href},
