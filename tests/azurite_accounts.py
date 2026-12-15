@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import function_app as api
 
 
-class StorageTests(unittest.TestCase):
+class DisposableStorage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         folder = cls.enterClassContext(tempfile.TemporaryDirectory())
@@ -51,6 +51,8 @@ class StorageTests(unittest.TestCase):
         for name in ["posteriq-users", "posteriq-user-posters", "posters"]:
             cls.service.create_container(name)
 
+
+class StorageTests(DisposableStorage):
     def setUp(self):
         self.claims = self.enterContext(patch.object(api, "verified_claims"))
         self.a, self.b = str(uuid.uuid4()), str(uuid.uuid4())

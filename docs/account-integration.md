@@ -35,7 +35,9 @@ In **Function App → CORS**, allow the exact staging site origin (scheme and ho
 
 ## 4. Package and stage
 
-The packaging workflow runs checks without deploying. The backend ZIP includes the Python modules, schema, host.json and Linux dependencies. To reproduce on Linux with Python 3.12 from the repository root, run the commands below. Replace the example origin with the staging Function App's HTTPS origin before using the static bundle. The script changes only the packaged copy. The source frontend retains the existing production API origin, so a bare PR preview is insufficient for isolated testing.
+The packaging workflow runs checks without deploying. On GitHub, choose **Actions → Build Azure Functions deployment ZIP → Run workflow**, select **feature/account-integration**, and enter the test Function App HTTPS origin (no path or trailing slash). This is a public address. Never enter a token or other secret. A successful manual run provides separate **posteriq-azure-deployment** and **posteriq-staging-frontend** artifacts. Extract each outer artifact once. When the origin is omitted, only the backend is published as an artifact. The workflow still tests a disposable static bundle locally.
+
+The backend ZIP includes the Python modules, schema, host.json and Linux dependencies. To reproduce on Linux with Python 3.12 from the repository root, run the commands below. Replace the example origin with the staging Function App's HTTPS origin before using the static bundle. The script changes only the packaged copy and rejects the existing production Function App URL. Verify the supplied origin belongs to the staging API. The source frontend retains the existing production API origin, so a bare PR preview is insufficient for isolated testing.
 
 ```bash
 python scripts/build_deployment_zip.py --output deploy/posteriq-api-deploy.zip
@@ -62,12 +64,14 @@ Upload only the API ZIP to the staging Function App. Extract the static ZIP and 
 
 ## Local validation
 
-Install requirements, Playwright with Chromium, Node 22 and Azurite 3.38.0. Put `azurite-blob` on PATH. The emulator suite generates a disposable account on loopback. Browser tests simulate SWA, Microsoft tokens and model calls. API tests verify signed test JWTs independently. No Azure secrets are needed.
+Install requirements, Playwright with Chromium, Node 22 and Azurite 3.38.0. Put `azurite-blob` on PATH. The emulator suite generates a disposable account on loopback. The integrated browser test uses the actual MSAL library with synthetic SWA and identity provider responses, signed test JWTs, the packaged site and the Function handlers. It checks PKCE, token renewal, separate browser profiles, access revocation and administrator isolation. It does not run the Azure Functions host or live Entra, CORS or model services. Other browser suites use deterministic UI fixtures. No Azure secrets are needed.
 
 ```bash
 python -m unittest discover -s tests -v
 node --test tests/*.test.cjs
 python tests/azurite_accounts.py -v
+npm install --prefix deploy/test --ignore-scripts @azure/msal-browser@3.28.1
+MSAL_BROWSER_JS="$PWD/deploy/test/node_modules/@azure/msal-browser/lib/msal-browser.min.js" python tests/browser_integration.py -v
 python tests/browser_accounts.py
 python tests/browser_knowledge.py
 python tests/browser_builder.py

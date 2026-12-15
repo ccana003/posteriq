@@ -6,25 +6,32 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 
 def build(origin, output):
-    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", origin):
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if not re.fullmatch(rf"https://(?:{label}\.)+{label}", origin, flags=re.ASCII | re.IGNORECASE):
         raise ValueError("Supply the HTTPS Function App origin without a path, key, or trailing slash.")
     source = Path(__file__).resolve().parents[1] / "frontend"
+    client = (source / "account.js").read_text()
+    default_apis = re.findall(r'https://[a-z0-9.-]+\.azurewebsites\.net/api"', client)
+    if len(default_apis) != 1:
+        raise ValueError("Expected one Function App URL")
+    target = origin.lower() + '/api"'
+    if target == default_apis[0]:
+        raise ValueError("Staging requires a separate Function App. The production API was supplied.")
     output = output.resolve()
     if output.is_relative_to(source):
         raise ValueError("Write the archive outside frontend.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         for path in sorted(source.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("Keep symlinks outside the frontend package")
             if not path.is_file():
                 continue
             name = path.relative_to(source).as_posix()
             if any(part.startswith(".") for part in Path(name).parts) or path.suffix.lower() in {".zip", ".py", ".env"}:
                 raise ValueError(f"Unexpected frontend file: {name}")
             if name == "account.js":
-                code, count = re.subn(r'https://[a-z0-9.-]+\.azurewebsites\.net/api"', origin+'/api"', path.read_text())
-                if count != 1:
-                    raise ValueError("Expected one Function App URL")
-                archive.writestr(name, code)
+                archive.writestr(name, client.replace(default_apis[0], target))
             else:
                 archive.write(path, name)
     with ZipFile(output) as archive:
