@@ -20,16 +20,30 @@ import pymupdf
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import function_app as api
 
+TEST_MODULES = Path(__file__).resolve().parents[1] / "deploy/test/node_modules"
+
 
 class DisposableStorage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Never pass personal cloud settings to the emulator or browser.
+        cls.enterClassContext(patch.dict(os.environ, {
+            key: value for key, value in os.environ.items()
+            if not key.upper().startswith(("POSTERIQ_", "AZURE_", "OPENAI_", "AZURITE_"))
+        }, clear=True))
+        cls.enterClassContext(patch("knowledge_manager.KNOWLEDGE_CONTAINER", "knowledge"))
+        for factory in ("get_openai_client", "get_document_intelligence_client"):
+            cls.enterClassContext(patch.object(api, factory, side_effect=AssertionError("Live service disabled")))
         folder = cls.enterClassContext(tempfile.TemporaryDirectory())
         key = base64.b64encode(secrets.token_bytes(32)).decode()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        process = subprocess.Popen(["azurite-blob", "--location", folder, "--silent", "--disableTelemetry",
+        # Run Node directly for project-local installs, including Windows.
+        local = TEST_MODULES / "azurite/dist/src/blob/main.js"
+        command = ["node", str(local)] if local.is_file() else ["azurite-blob"]
+        process = subprocess.Popen([*command, "--location", folder, "--silent", "--disableTelemetry",
+                                    "--blobHost", "127.0.0.1",
                                     "--blobPort", str(port), "--skipApiVersionCheck"],
                                    env={**os.environ, "AZURITE_ACCOUNTS": "fixture:" + key})
         cls.addClassCleanup(process.wait, 10)

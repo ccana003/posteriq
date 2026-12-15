@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -22,9 +23,9 @@ import zipfile
 import azure.functions as func
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, Error as PlaywrightError
 
-from azurite_accounts import DisposableStorage
+from azurite_accounts import DisposableStorage, TEST_MODULES
 import function_app as api
 import account_auth
 from scripts.build_frontend_zip import build
@@ -43,6 +44,8 @@ def encode(value):
 
 
 class AccountIntegration(DisposableStorage):
+    interactive = False
+
     def setUp(self):
         self.tenant, self.audience, self.client = guid(), guid(), guid()
         self.admin, self.author = guid(), guid()
@@ -65,17 +68,23 @@ class AccountIntegration(DisposableStorage):
             self.routes.append((pattern, [m.value for m in binding["methods"]], entry.get_user_function()))
         self.refreshes = 0
         self.errors = []
-        self.msal = Path(os.environ["MSAL_BROWSER_JS"]).read_bytes()
+        self.msal = Path(os.getenv("MSAL_BROWSER_JS",
+            TEST_MODULES / "@azure/msal-browser/lib/msal-browser.min.js")).read_bytes()
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         build(API, folder / "site.zip")
         self.static = self.enterContext(zipfile.ZipFile(folder / "site.zip"))
         self.service.create_container("knowledge")
         playwright = self.enterContext(sync_playwright())
-        self.browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        self.browser = playwright.chromium.launch(executable_path=shutil.which("chromium"),
+                                                  headless=not self.interactive)
         self.addCleanup(self.browser.close)
 
     def dispatch(self, route, url):
         request = route.request
+        # Keep AI generation, article import, and PDF analysis out of the demo.
+        if not re.fullmatch(r"/api/(account/.*|knowledge(/[^/]+)?)", url.path):
+            return route.fulfill(status=503, headers={"Access-Control-Allow-Origin": SITE},
+                                 json={"error": "This service is disabled in the local demo."})
         for pattern, methods, handler in self.routes:
             match = re.fullmatch("/api/" + pattern, url.path)
             if not match or request.method not in methods:
@@ -88,7 +97,8 @@ class AccountIntegration(DisposableStorage):
         raise AssertionError(f"Unknown route {request.method} {url.path}")
 
     def open_session(self, oid, path, *, swa_oid=None, swa_tenant=None):
-        page = self.browser.new_page()
+        context = self.browser.new_context(service_workers="block")
+        page = context.new_page()
         page.set_default_timeout(10000)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         login = self.names[oid]
@@ -114,11 +124,14 @@ class AccountIntegration(DisposableStorage):
                                    {"typ": "preferred_username", "val": login}]}})
                 if url.path == "/.auth/logout":
                     return route.fulfill(body="Signed out", content_type="text/html")
-                name = url.path.lstrip("/")
+                name = url.path.lstrip("/") or "index.html"
+                if name not in self.static.namelist():
+                    return route.fulfill(status=404)
                 return route.fulfill(body=self.static.read(name), content_type=mimetypes.guess_type(name)[0])
             if origin == "https://cdn.jsdelivr.net" and url.path.endswith("/msal-browser.min.js"):
                 return route.fulfill(body=self.msal, content_type="application/javascript", headers=cors)
-            self.assertEqual(origin, LOGIN)
+            if origin != LOGIN:
+                return route.abort()
             if url.path.endswith("/openid-configuration"):
                 return route.fulfill(json={"issuer": issuer, "authorization_endpoint": oauth + "/authorize",
                     "token_endpoint": oauth + "/token", "end_session_endpoint": oauth + "/logout",
@@ -158,7 +171,7 @@ class AccountIntegration(DisposableStorage):
                 "id_token": sign(aud=self.client, nonce=flow["nonce"]), "refresh_token": guid(),
                 "client_info": encode(json.dumps({"uid": oid, "utid": self.tenant}).encode())})
 
-        page.route("**/*", intercept)
+        context.route("**/*", intercept)
         page.goto(SITE + path)
         if swa_tenant or swa_oid:
             reason = "different Microsoft directories" if swa_tenant else "Choose the same Microsoft account"
@@ -169,6 +182,23 @@ class AccountIntegration(DisposableStorage):
             expect(page.locator("#accountGate")).to_be_hidden(timeout=10000)
         return page
 
+    def demo(self):
+        """Open two isolated profiles until the operator closes both windows."""
+        author = self.open_session(self.author, "/builder.html")
+        admin = self.open_session(self.admin, "/users.html")
+        expect(admin.locator("#accountList select")).to_have_value("researcher")
+        print("Local demo only. Use synthetic data. AI and PDF services are disabled. "
+              "Close both windows to discard demo storage.", flush=True)
+        while self.browser.is_connected():
+            page = next((p for p in (author, admin) if not p.is_closed()), None)
+            if page is None:
+                break
+            try:
+                page.wait_for_timeout(300)
+            except PlaywrightError:
+                if not page.is_closed() and self.browser.is_connected():
+                    raise
+
     def test_browser_to_blob(self):
         # Same display address with a mismatched tenant or object must fail before registration.
         self.open_session(self.author, "/builder.html", swa_tenant=guid())
@@ -176,6 +206,9 @@ class AccountIntegration(DisposableStorage):
         self.assertFalse(self.service.get_blob_client("posteriq-users", "registry.json").exists())
         author = self.open_session(self.author, "/builder.html")
         self.assertEqual(self.refreshes, 1)
+        for path in ("/builder/plan", "/posters/test/extract", "/ai-test"):
+            self.assertEqual(author.evaluate(
+                "path => PosterAccount.request(path, {method:'POST'}).then(r => r.status)", path), 503)
         expect(author.locator("#guidanceLink")).to_be_hidden()
         author.wait_for_function("!document.querySelector('main').inert")
         author.locator("#posterTitle").fill("Cross-device study")
@@ -211,4 +244,8 @@ class AccountIntegration(DisposableStorage):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--demo"]:
+        AccountIntegration.interactive = True
+        unittest.main(argv=[sys.argv[0], "AccountIntegration.demo"])
+    else:
+        unittest.main()

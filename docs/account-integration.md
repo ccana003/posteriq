@@ -2,10 +2,27 @@
 
 Use `feature/account-integration`. Keep the Static Web App (SWA) and the Linux Python 3.12 Function App separate. This version requires coordinated frontend and backend changes. Test against isolated resources with synthetic data before any main merge or production release.
 
-## What to confirm before creating resources
+## Start locally without Azure usage
+
+Use Python 3.12 in a virtual environment and Node 22. Run these commands from the repository root. Setup downloads dependencies. The demo needs no Azure account, Microsoft sign-in or paid service.
+
+```sh
+python -m pip install -r requirements.txt playwright
+python -m playwright install chromium
+npm install --prefix deploy/test --ignore-scripts azurite@3.38.0 @azure/msal-browser@3.28.1
+python tests/browser_integration.py --demo
+```
+
+1. In the Researcher window, enter a sample title, choose **Save to My Posters** and reopen it from **My Posters**.
+2. In the Super Administrator window, assign the researcher **Guidance Manager** and save. Refresh the researcher window to see Guidance. Revoke the role and refresh to confirm access is gone.
+3. Open **My Posters** as the administrator to confirm the researcher's draft is private. Close both windows to discard the temporary browser profiles and Blob data. Any manually downloaded files remain on your computer.
+
+Use synthetic data only. The local demo intercepts browser requests, supplies test Microsoft identities and uses the packaged site, real account handlers and loopback Azurite. It blocks generation, article import and PDF processing. Simulated sign-in cannot validate tenant consent or production configuration. The demo lives under tests and is excluded from both deployment packages.
+
+## What to confirm before using Azure
 
 - Keep the existing Microsoft Web login and API registration. Ask the directory administrator to check the current registrations and delegated consent before requesting any duplicates. Successful SWA sign-in verifies the Web login only. The API needs a separate access token issued for its audience.
-- The current backend uses Flex Consumption. [Deployment slots are unavailable for this plan](https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-slots). For live testing use a separate, approved test Function App and private staging storage. Check for an existing test resource before incurring new Azure charges. A static preview alone does not provision these resources.
+- The current backend uses Flex Consumption. [Deployment slots are unavailable for this plan](https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-slots). For live testing use a separate, approved test Function App and private staging storage. Ask for existing, approved test resources with no additional cost. If none are available, stay local and keep live acceptance pending. Do not provision services or run metered tests without budget approval. A static preview alone does not provision these resources.
 - The current Azure provider restricts browser client IDs. The approved browser application ID must match both the staging provider's allowed client and `POSTERIQ_WEB_CLIENT_ID`. Keep the API audience and issuer tenant restrictions in place. Ask IT whether the existing Web client can support a separate SPA redirect, or whether a dedicated browser client is required. A dedicated client must be explicitly allowed in the test Function App.
 - Do not save environment variables, change authentication, or upload a package on the live Function App to prepare a test. Plan the production transition only after a successful test using the approved registrations.
 
@@ -24,7 +41,7 @@ The browser reads `/.auth/me` for the session and sign-in hint. MSAL obtains a s
 
 ## 3. Staging Function App settings
 
-Use **Settings → Environment variables → App settings** on the test Function App. Keep existing OpenAI, Document Intelligence and knowledge settings. Enter values privately using Azure settings or Key Vault references.
+Use **Settings → Environment variables → App settings** on the test Function App. Leave production settings untouched. For account-only testing, omit OpenAI and Document Intelligence credentials on the isolated test host. Use synthetic knowledge records. Enter values privately using Azure settings or Key Vault references.
 
 | Setting | Value |
 | --- | --- |
@@ -44,7 +61,7 @@ In **Function App → CORS**, allow the exact staging site origin (scheme and ho
 
 ## 4. Package and stage
 
-The packaging workflow runs checks without deploying. On GitHub, choose **Actions → Build Azure Functions deployment ZIP → Run workflow**, select **feature/account-integration**, and enter the test Function App HTTPS origin (no path or trailing slash). This is a public address. Never enter a token or other secret. A successful manual run provides separate **posteriq-azure-deployment** and **posteriq-staging-frontend** artifacts. Extract each outer artifact once. When the origin is omitted, only the backend is published as an artifact. The workflow still tests a disposable static bundle locally.
+For routine checks use the local commands below. Feature branch pushes do not start the packaging workflow. Pull requests to main, main pushes and manual runs still run packaging checks without deploying. On GitHub, choose **Actions → Build Azure Functions deployment ZIP → Run workflow**, select **feature/account-integration**, and enter the test Function App HTTPS origin (no path or trailing slash). This is a public address. Never enter a token or other secret. A successful manual run provides separate **posteriq-azure-deployment** and **posteriq-staging-frontend** artifacts. Extract each outer artifact once. When the origin is omitted, only the backend is published as an artifact. The workflow still tests a disposable static bundle locally.
 
 The backend ZIP includes the Python modules, schema, host.json and Linux dependencies. To reproduce on Linux with Python 3.12 from the repository root, run the commands below. Replace the example origin with the staging Function App's HTTPS origin before using the static bundle. The script changes only the packaged copy and rejects the existing production Function App URL. Verify the supplied origin belongs to the staging API. The source frontend retains the existing production API origin, so a bare PR preview is insufficient for isolated testing.
 
@@ -60,7 +77,7 @@ Upload only the API ZIP to the staging Function App. Extract the static ZIP and 
 1. Check `GET /api/health` and `GET /api/account/config`. The latter exposes only tenant, SPA client and scope. An unauthenticated `GET /api/account/me` must return 401 with configuration in place.
 2. Sign in as the intended administrator. Confirm the profile, **Super Administrator** role and **Users** link. If that identity already registered as Researcher, reload after configuring bootstrap. All three settings must match and there can be only one bootstrap administrator. After confirmation, **remove the three bootstrap settings** and verify the role persists after a restart. Switching the values cannot replace an existing Super Administrator. Recover a lost administrator through a reviewed registry recovery with a backup.
 3. Sign in separately as a second test user. Verify the default Researcher cannot list users or read or modify Guidance, including direct API requests. Assign Guidance Manager, reload and exercise add, edit and delete on test records. Revoke and verify 403. Administrators may switch Researcher and Guidance Manager roles. Only the Super Administrator can assign or remove Administrator. Nobody can assign or demote a Super Administrator through the API.
-4. Create a poster from scratch and from an article, approve text, change layouts, include a figure, run consistency review, export PNG and JSON, then save to My Posters. Reopen from another browser, update, save a copy and delete it. Try simultaneous edits. A stale version must return 409. Repeat PDF upload, review, preview and download with a synthetic file. Verify logout and a second account cannot see the first account's data even with a known poster ID.
+4. Test manual poster saves and reopening first. Reserve live generation, article import and PDF analysis for a separate cost-approved check with test service settings. For that check, create a poster from scratch and from an article, approve text, change layouts, include a figure, run consistency review, export PNG and JSON, then save to My Posters. Reopen from another browser, update, save a copy and delete it. Try simultaneous edits. A stale version must return 409. Repeat PDF upload, review, preview and download with a synthetic file. Verify logout and a second account cannot see the first account's data even with a known poster ID.
 5. Confirm the live model output, employee access policy and data retention rules before approving any later release. Never include raw tokens, keys or personal identifiers in issue reports.
 
 ## Data boundaries and API
@@ -73,14 +90,13 @@ Upload only the API ZIP to the staging Function App. Extract the static ZIP and 
 
 ## Local validation
 
-Install requirements, Playwright with Chromium, Node 22 and Azurite 3.38.0. Put `azurite-blob` on PATH. The emulator suite generates a disposable account on loopback. The integrated browser test uses the actual MSAL library with synthetic SWA and identity provider responses, signed test JWTs, the packaged site and the Function handlers. It checks PKCE, token renewal, separate browser profiles, access revocation and administrator isolation. It does not run the Azure Functions host or live Entra, CORS or model services. Other browser suites use deterministic UI fixtures. No Azure secrets are needed.
+Use the setup at the top of this page. Omit `--demo` for unattended browser testing. The emulator suite generates a disposable account on loopback. The integrated browser test uses the actual MSAL library with synthetic SWA and identity provider responses, signed test JWTs, the packaged site and the Function handlers. It checks PKCE, token renewal, separate browser profiles, access revocation and administrator isolation. It does not run the Azure Functions host or live Entra, CORS or model services. Other browser suites use deterministic UI fixtures. No Azure secrets are needed.
 
 ```bash
 python -m unittest discover -s tests -v
 node --test tests/*.test.cjs
 python tests/azurite_accounts.py -v
-npm install --prefix deploy/test --ignore-scripts @azure/msal-browser@3.28.1
-MSAL_BROWSER_JS="$PWD/deploy/test/node_modules/@azure/msal-browser/lib/msal-browser.min.js" python tests/browser_integration.py -v
+python tests/browser_integration.py -v
 python tests/browser_accounts.py
 python tests/browser_knowledge.py
 python tests/browser_builder.py
