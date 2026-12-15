@@ -1433,3 +1433,88 @@ def import_builder_article(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         print(f"PosterIQ article import error: {type(exc).__name__}")
         return func.HttpResponse(json.dumps({"error": "The article could not be drafted. Your existing poster is unchanged. Please retry or continue from your own notes."}), mimetype="application/json", status_code=502)
+
+
+# Account routes always validate a delegated API token, even during staged rollout.
+from account_auth import verified_claims, AccountAuthError
+from user_roles import VerifiedIdentity
+from user_store import UserStore
+from poster_store import PosterStore
+from azure.core.exceptions import ResourceNotFoundError, ResourceModifiedError, ResourceExistsError, AzureError
+
+
+def account_response(req, operation):
+    try:
+        claims = verified_claims(req)
+        email = claims.get("preferred_username") or claims.get("upn") or ""
+        identity = VerifiedIdentity("aad:" + claims["tid"], claims["oid"], email)
+        result = operation(identity)
+        return func.HttpResponse(json.dumps(result), mimetype="application/json",
+                                 headers={"Cache-Control": "no-store"})
+    except AccountAuthError as exc:
+        status, message = exc.status, str(exc)
+    except PermissionError:
+        status, message = 403, "Access denied."
+    except ResourceNotFoundError:
+        status, message = 404, "Resource not found."
+    except (ResourceModifiedError, ResourceExistsError):
+        status, message = 409, "Resource changed. Reload and retry."
+    except (ValueError, TypeError):
+        status, message = 400, "Invalid request."
+    except (AzureError, RuntimeError, KeyError):
+        status, message = 503, "Account storage unavailable."
+    return func.HttpResponse(json.dumps({"error": message}), status_code=status,
+                             mimetype="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.route(route="account/me", methods=["GET"])
+def account_me(req):
+    return account_response(req, lambda identity: UserStore().register(identity))
+
+
+@app.route(route="account/users", methods=["GET"])
+def account_users(req):
+    return account_response(req, lambda identity: {"users": UserStore().list_users(identity)})
+
+
+@app.route(route="account/users/{target}", methods=["PATCH"])
+def account_assign(req):
+    def operation(identity):
+        payload = req.get_json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("role"), str):
+            raise ValueError("Role required")
+        return UserStore().assign(identity, req.route_params["target"], payload["role"])
+    return account_response(req, operation)
+
+
+@app.route(route="account/posters", methods=["GET", "POST"])
+def account_posters(req):
+    def operation(identity):
+        store = PosterStore()
+        if req.method == "GET":
+            return {"posters": store.list(identity)}
+        payload = req.get_json()
+        if not isinstance(payload, dict):
+            raise ValueError("Object required")
+        return store.create(identity, payload.get("title"), payload.get("draft"))
+    return account_response(req, operation)
+
+
+@app.route(route="account/posters/{poster_id}", methods=["GET", "PUT", "DELETE"])
+def account_poster(req):
+    def operation(identity):
+        store = PosterStore()
+        poster_id = req.route_params["poster_id"]
+        if req.method == "GET":
+            return store.get(identity, poster_id)
+        etag = req.headers.get("If-Match")
+        if not etag or etag == "*":
+            raise ValueError("Current version required")
+        if req.method == "DELETE":
+            store.delete(identity, poster_id, etag)
+            return {"deleted": True}
+        payload = req.get_json()
+        if not isinstance(payload, dict):
+            raise ValueError("Object required")
+        return store.save(identity, poster_id, payload.get("title"), payload.get("draft"), etag)
+    return account_response(req, operation)
