@@ -15,6 +15,7 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from playwright.sync_api import sync_playwright
+from browser_session import signed_in
 from function_app import render_poster_image
 from poster_mockup import prepare_mockup
 from test_poster_mockup import fixture
@@ -41,6 +42,7 @@ def main():
                 options["args"] = ["--no-sandbox"]
             browser = playwright.chromium.launch(**options)
             page = browser.new_page(viewport={"width": 1440, "height": 1100})
+            signed_in(page)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
@@ -166,8 +168,13 @@ def main():
             page.get_by_role("button", name="Explore a sample review").click()
             page.wait_for_function("currentReview !== null")
             assert page.locator("#mockupButton").is_disabled()
+            def uploaded_preview(route):
+                assert route.request.headers.get("authorization") == "Bearer fixture-token"
+                route.fulfill(body=image, content_type="image/png")
+            page.route("**/api/posters/example/preview", uploaded_preview)
             page.set_viewport_size({"width": 390, "height": 844})
-            page.evaluate('(review)=>{posterPreview.src="/test-poster.png";renderReview(review)}', review)
+            page.evaluate('async review=>{await loadPosterPreview("example");renderReview(review)}', review)
+            assert page.evaluate("posterPreview.src.startsWith('blob:')")
             page.get_by_role("button", name="Preview suggested layout").click()
             page.wait_for_function('document.querySelector("#mockupStatus").textContent.startsWith("1 of 1")')
             # Check this feature's mobile layout; the existing site header has
@@ -203,6 +210,7 @@ def main():
             image_thread.start()
             try:
                 cached_page = browser.new_page()
+                signed_in(cached_page)
                 cached_page.goto(f"http://127.0.0.1:{server.server_port}/")
                 url = f"http://127.0.0.1:{image_server.server_port}/cached-poster.png"
                 cached_page.evaluate("url=>posterPreview.src=url", url)

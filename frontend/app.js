@@ -1,9 +1,4 @@
-const API_BASE_URL =
-    window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1"
-        ? "http://localhost:7071/api"
-        : "https://posteriq-api-dme7bwfug7azd9h3.westus3-01.azurewebsites.net/api";
-
+let previewUrl;
 const dropZone = document.getElementById("dropZone");
 const fileInput = document.getElementById("fileInput");
 const selectedFile = document.getElementById("selectedFile");
@@ -117,6 +112,11 @@ function resetReview() {
     currentReview = null;
     currentPosterId = null;
     posterMockup.reset();
+    if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = null;
+        posterPreview.removeAttribute("src");
+    }
 
     reviewOverview.textContent = "";
     reviewStrengths.innerHTML = "";
@@ -231,8 +231,8 @@ async function uploadPoster() {
 
     formData.append("file", currentFile);
 
-    const response = await fetch(
-        `${API_BASE_URL}/posters`,
+    const response = await PosterAccount.request(
+        `/posters`,
         {
             method: "POST",
             body: formData
@@ -252,8 +252,8 @@ async function uploadPoster() {
 
 
 async function reviewPoster(posterId) {
-    const response = await fetch(
-        `${API_BASE_URL}/posters/${posterId}/review`,
+    const response = await PosterAccount.request(
+        `/posters/${posterId}/review`,
         {
             method: "POST"
         }
@@ -274,7 +274,7 @@ async function reviewPoster(posterId) {
    POSTER PREVIEW
 ========================================================= */
 
-function loadPosterPreview(posterId) {
+async function loadPosterPreview(posterId) {
     currentPosterId = posterId;
 
     posterHighlights.innerHTML = "";
@@ -282,8 +282,10 @@ function loadPosterPreview(posterId) {
     posterLocationStatus.textContent =
         "Poster preview";
 
-    posterPreview.src =
-        `${API_BASE_URL}/posters/${posterId}/preview`;
+    const response = await PosterAccount.request(`/posters/${posterId}/preview`);
+    if (!response.ok) throw new Error("The poster preview could not be loaded.");
+    previewUrl = URL.createObjectURL(await response.blob());
+    posterPreview.src = previewUrl;
 }
 
 function showFindingLocation(finding, card) {
@@ -848,7 +850,7 @@ reviewButton.addEventListener("click", async () => {
 
         const uploadResult = await uploadPoster();
 
-		loadPosterPreview(uploadResult.poster_id);
+		await loadPosterPreview(uploadResult.poster_id);
 
 		setStatus(
 			"Analyzing your poster",

@@ -98,12 +98,14 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(result['findings'][0]['suggested_text'], '')
         self.assertEqual(result['findings'][0]['source_reference_ids'], [])
 
+    @patch.object(function_app, "verified_claims", new=lambda req: {"tid": "test", "oid": "author"})
     def test_invalid_payload_and_unknown_action_fail_without_model(self):
         request = func.HttpRequest(method='POST',url='/api/builder/nope',body=b'{}',route_params={'action':'nope'})
         self.assertEqual(function_app.poster_builder_action(request).status_code,404)
         request = func.HttpRequest(method='POST',url='/api/builder/plan',body=b'[]',route_params={'action':'plan'})
         self.assertEqual(function_app.poster_builder_action(request).status_code,400)
 
+    @patch.object(function_app, "verified_claims", new=lambda req: {"tid": "test", "oid": "author"})
     def test_rejected_ai_draft_returns_safe_author_facing_explanation(self):
         req = func.HttpRequest(method='POST',url='/api/builder/draft',body=b'{}',route_params={'action':'draft'})
         with patch.object(function_app,'get_openai_client'),patch.object(function_app,'load_guidance_records',return_value=[]), \
@@ -113,6 +115,7 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(response.status_code,502)
         self.assertIn('numerical content',json.loads(response.get_body())['error'])
 
+    @patch.object(function_app, "verified_claims", new=lambda req: {"tid": "test", "oid": "author"})
     def test_ai_failure_is_recoverable_and_does_not_leak_details(self):
         req = func.HttpRequest(method='POST',url='/api/builder/plan',body=b'{"poster_type":"protocol"}',route_params={'action':'plan'})
         with patch.object(function_app,'get_openai_client',side_effect=RuntimeError('SECRET')),patch.object(function_app,'load_guidance_records',return_value=[]):

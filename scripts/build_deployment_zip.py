@@ -11,7 +11,7 @@ import zipfile
 
 
 BACKEND_FILES = (
-    "function_app.py", "knowledge_base.py", "knowledge_manager.py", "knowledge_auth.py", "poster_mockup.py", "poster_builder.py", "article_import.py",
+    "function_app.py", "knowledge_base.py", "knowledge_manager.py", "poster_mockup.py", "poster_builder.py", "article_import.py",
     "account_auth.py", "user_roles.py", "user_store.py", "poster_store.py",
     "host.json", "requirements.txt", "schemas/review.schema.json",
 )
@@ -50,7 +50,8 @@ import json
 import azure.functions as func
 import pymupdf
 import function_app
-assert len(function_app.app.get_functions()) == 16
+names = {fn.get_function_name() for fn in function_app.app.get_functions()}
+assert len(names) == 16 and {"account_config", "account_me", "account_assign", "account_users", "account_posters", "account_poster", "get_knowledge", "poster_builder_action"} <= names
 assert function_app.load_review_schema()['properties']['schema_version']['const'] == '1.1'
 response = function_app.health(func.HttpRequest(method='GET', url='/api/health', body=b''))
 assert response.status_code == 200

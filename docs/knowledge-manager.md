@@ -1,92 +1,10 @@
 # Knowledge Manager editing
 
-## Add guidance without sign-in (current testing workflow)
-
-After manually deploying the latest Function App ZIP, open **Function App →
-Settings → Environment variables** (called **Configuration → Application settings**
-in some Azure views). Add and save:
-
-```text
-POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES = true
-```
-
-Wait for the app restart, then refresh the Knowledge Manager preview. The page
-hides the sign-in button and allows Add/Edit/Delete without Entra registration.
-Anyone who can reach the API can change guidance while this setting is enabled;
-CORS does not restrict non-browser callers. It affects all sites using that API,
-including production. Validation, unique IDs, source preservation, ETags and
-storage concurrency controls still apply. No existing records are changed merely
-by enabling the setting.
-
-Set it to `false` or remove it to restore protected editing. Then configure Entra
-as described below; without Entra configuration protected writes return 503.
-
-## Protected editing (default; can be configured later)
-
-Knowledge reads remain public. In protected mode POST, PUT and DELETE verify signed Microsoft Entra
-**access tokens** in Python before opening storage. There is no local authentication bypass, shared browser key, or trust in caller-supplied
-`X-MS-CLIENT-PRINCIPAL` headers. Missing configuration disables editing (503).
-The Functions route declarations use `ANONYMOUS` because the application verifies
-the bearer token itself; this does not grant unauthenticated write access.
-Existing poster review and builder routes retain their current behavior.
-
-## Entra configuration
-
-Use two single-tenant app registrations in your organization's Entra tenant:
-
-1. **PosterIQ Knowledge API**: record its Application (client) ID. In the manifest,
-   set `api.requestedAccessTokenVersion` to `2`. Expose an API with Application ID
-   URI `api://<API_CLIENT_ID>` and a delegated scope named `Knowledge.Write`.
-   Prefer admin-only consent for this administrative scope.
-2. On that API registration, create an enabled app role with value
-   **`Knowledge.Editor`**, allowed member type **Users/Groups**. Assign only the
-   intended editors (or editor group) to this role using the API's Enterprise
-   Application → Users and groups. Granting delegated permission alone does not
-   authorize editing; tokens must contain both this role and the scope.
-3. **PosterIQ Knowledge Manager SPA**: add the API's delegated `Knowledge.Write`
-   permission and grant administrator consent. Add **Single-page application**
-   redirect URIs for each approved frontend origin, ending in
-   `/knowledge-auth.html`. For example:
-   `https://<production-static-web-app-host>/knowledge-auth.html` and, for local
-   testing, `http://localhost:8000/knowledge-auth.html`.
-   Preview origins must each be registered explicitly before sign-in will work.
-   Do not enable implicit grants or create a client secret for the SPA.
-4. Configure the Function App's application settings (and restart after saving):
-
-   | Setting | Value |
-   | --- | --- |
-   | `POSTERIQ_KNOWLEDGE_TENANT_ID` | Tenant GUID; never `common` or `organizations` |
-   | `POSTERIQ_KNOWLEDGE_API_CLIENT_ID` | API registration client GUID (v2 token audience) |
-   | `POSTERIQ_KNOWLEDGE_SPA_CLIENT_ID` | SPA registration client GUID |
-   | `POSTERIQ_STORAGE_CONNECTION_STRING` | Existing private Blob Storage connection string |
-   | `POSTERIQ_KNOWLEDGE_CONTAINER` | Existing container; defaults to `knowledge` |
-
-The three Entra identifiers are public configuration, returned by
-`GET /api/knowledge/access`; they are not credentials. All must be configured.
-The backend fetches/caches Microsoft's signing keys from the fixed tenant JWKS
-endpoint on `login.microsoftonline.com`; outbound HTTPS access is required.
-It verifies RS256 signatures, issuer, API audience, tenant, expiry, not-before,
-identity claims, delegated scope, and editor role. Identity tokens and tokens
-for the SPA or another API cannot authorize writes.
-
-The frontend loads the pinned MSAL browser library from `cdn.jsdelivr.net` with
-a SHA-384 integrity check and anonymous CORS, and
-uses popup authorization code/PKCE sign-in with session storage. Explicit sign-in
-always opens account selection, and subsequent silent requests use the selected
-active account. Allow that host
-and Microsoft login endpoints in any frontend CSP. `knowledge-auth.html` is a
-minimal same-origin popup return page. Tokens stay out of URLs and logs.
-The backend does not require Easy Auth; if it is enabled separately, ensure its
-configuration still allows the existing public review and builder workflows.
-
-## CORS
-
-In Function App CORS, allow only the frontend origins you intend to use, including
-any explicitly approved preview/local origin. Do not use `*`. The browser sends
-`Authorization`, `Content-Type` and (for updates/deletes) `If-Match`; preflight
-must permit these headers and POST/PUT/DELETE. The app does not use cross-origin
-cookies, so enabling credentialed CORS is unnecessary. CORS is not authorization:
-direct requests still require a valid editor token.
+Follow the [account setup and staging guide](account-integration.md).
+All reads and writes require a delegated PosterIQ access token and a current
+Guidance Manager, Administrator or Super Administrator role. The legacy anonymous
+write switch and knowledge-only sign-in are retired. The API checks the stored
+role even when a caller opens a direct link or bypasses navigation.
 
 ## Storage and preservation
 
@@ -129,8 +47,9 @@ be used by those existing retrieval paths.
 
 ## API contract
 
-In protected mode, all write requests require `Authorization: Bearer <access token>`.
-In explicitly enabled public mode, that header is unnecessary.
+All requests require `Authorization: Bearer <access token>`.
+
+- `GET /api/knowledge` returns curated records, source documents and document versions.
 
 - `POST /api/knowledge`: JSON object with `reference_id`, `category`, `title`,
   `text`, `knowledge_file`, optional `source_section`, `source_page`, `applies_to`,
@@ -174,45 +93,3 @@ no Knowledge Manager write is running. Never break a lease during active edits.
 Direct storage maintenance must also be done with editing paused: external tools
 do not participate in this application lease. Enable Azure Blob versioning/soft
 delete and take a backup before deployment for administrative recovery.
-
-## Review, deployment and verification
-
-This change does not deploy itself. The Static Web Apps PR workflow now requires
-the **`deploy-preview`** label before deploying a PR preview. Leave the label off
-for code-only review. Main-branch frontend deployment behavior is unchanged;
-merging still triggers the existing production frontend workflow.
-The Functions workflow runs tests and builds a ZIP but does not deploy it.
-
-After review, configure Entra and CORS, then manually deploy the new **inner**
-`posteriq-api-deploy.zip` built by GitHub Actions (not GitHub's source-code ZIP).
-The package includes `knowledge_manager.py`, `knowledge_auth.py` and the PyJWT
-cryptography dependency. Deploy the frontend separately using your existing SWA
-workflow when authorized. Without the backend/configuration, the page explains
-that editing is unavailable; existing public tools remain available.
-
-Verification before enabling editor access:
-
-1. GET knowledge works without signing in.
-2. Anonymous and ordinary signed-in accounts cannot create/edit/delete.
-3. An assigned editor signs in, creates internal guidance, edits it, and deletes
-   it, receiving confirmations after each action.
-4. Two tabs edit the same source: after the first saves, the second gets a stale
-   version error. Refresh before retrying; the first edit must remain intact.
-5. Existing source metadata and unrelated records remain unchanged.
-6. Poster review and builder still work as before.
-
-Automated checks (no production credentials needed):
-
-```sh
-python -m unittest discover -s tests -v
-node --test tests/*.test.cjs
-python tests/browser_knowledge.py
-python tests/browser_builder.py
-python tests/browser_mockup.py
-python scripts/build_deployment_zip.py --output /tmp/posteriq-api-deploy.zip
-```
-
-Browser checks require Playwright/Chromium. Identity and storage are simulated in
-the automated tests; a real Entra tenant sign-in and Azure CORS check remain a
-manual staging verification after configuration. No production deployment is
-performed by these checks.

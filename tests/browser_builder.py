@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pymupdf
 from playwright.sync_api import sync_playwright
+from browser_session import signed_in
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -28,10 +29,12 @@ def main():
                 options.update(executable_path=shutil.which('chromium'), args=['--no-sandbox'])
             browser = playwright.chromium.launch(**options)
             page = browser.new_page(viewport={'width':1440,'height':1100},accept_downloads=True)
+            signed_in(page)
             errors = []
             page.on('pageerror',lambda error:errors.append(str(error)))
             page.on('dialog',lambda dialog:dialog.accept())
             def ai(route):
+                assert route.request.headers["authorization"] == "Bearer fixture-token"
                 action=route.request.url.rsplit('/',1)[-1]
                 if action=='article':
                     route.fulfill(json={'title':'Article title','authors':'Article authors','affiliations':'Article institute','citation':'Article citation','source_filename':'paper.pdf','page_count':2,

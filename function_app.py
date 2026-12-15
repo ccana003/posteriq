@@ -19,11 +19,55 @@ from knowledge_base import (
 )
 
 from knowledge_manager import KnowledgeError, KnowledgeStore
-from knowledge_auth import auth_config, authorize_write
+from account_auth import configuration, verified_claims, AccountAuthError
+from user_roles import can_manage_guidance, VerifiedIdentity
+from user_store import UserStore, identity_key
+from poster_store import PosterStore
+from azure.core.exceptions import ResourceNotFoundError, ResourceModifiedError, ResourceExistsError, AzureError
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
+
+
+def account_response(req, operation):
+    try:
+        claims = verified_claims(req)
+        email = claims.get("preferred_username") or claims.get("upn") or claims.get("email") or ""
+        identity = VerifiedIdentity("aad:" + claims["tid"], claims["oid"], email, claims.get("name") or "")
+        result = operation(identity)
+        if isinstance(result, func.HttpResponse):
+            result.headers["Cache-Control"] = "no-store"
+            return result
+        return func.HttpResponse(json.dumps(result), mimetype="application/json",
+                                 headers={"Cache-Control": "no-store"})
+    except AccountAuthError as exc:
+        status, message = exc.status, str(exc)
+    except PermissionError:
+        status, message = 403, "Access denied."
+    except ResourceNotFoundError:
+        status, message = 404, "Resource not found."
+    except (ResourceModifiedError, ResourceExistsError):
+        status, message = 409, "Resource changed. Reload and retry."
+    except (ValueError, TypeError):
+        status, message = 400, "Invalid request."
+    except (AzureError, RuntimeError, KeyError):
+        status, message = 503, "Account storage unavailable."
+    headers = {"Cache-Control": "no-store"}
+    if status == 401:
+        headers["WWW-Authenticate"] = 'Bearer realm="PosterIQ"'
+    return func.HttpResponse(json.dumps({"error": message}), status_code=status,
+                             mimetype="application/json", headers=headers)
+
+
+
+def guidance_response(req, operation):
+    def authorized(identity):
+        user = UserStore().register(identity)
+        if not can_manage_guidance(user["role"]):
+            raise PermissionError()
+        return operation(user)
+    return account_response(req, authorized)
 
 
 def get_blob_service_client():
@@ -739,18 +783,12 @@ def add_finding_locations(review, poster_structure):
     auth_level=func.AuthLevel.ANONYMOUS
 )
 def get_knowledge(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Return curated PosterIQ knowledge records for the
-    Knowledge Manager.
+    return guidance_response(req, lambda user: read_knowledge())
 
-    Reads stay public; write versions come from the private blob documents.
-    """
 
+def read_knowledge():
     try:
-        if os.getenv("POSTERIQ_STORAGE_CONNECTION_STRING"):
-            records, sources = KnowledgeStore().snapshot()
-        else:
-            records, sources = load_guidance_records(), []
+        records, sources = KnowledgeStore().snapshot()
         source_documents = {source["knowledge_file"]: source for source in sources}
         public_records = []
 
@@ -797,7 +835,7 @@ def get_knowledge(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         print(
             "PosterIQ knowledge manager error: "
-            f"{type(exc).__name__}: {exc}"
+            f"{type(exc).__name__}"
         )
 
         return func.HttpResponse(
@@ -817,32 +855,32 @@ def knowledge_error_response(exc):
                              mimetype="application/json", headers=headers)
 
 
-@app.route(route="knowledge/access", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
-def knowledge_access(req: func.HttpRequest) -> func.HttpResponse:
-    """Public SPA registration identifiers only; never keys or credentials."""
+@app.route(route="account/config", methods=["GET"])
+def account_config(req: func.HttpRequest) -> func.HttpResponse:
+    """Public SPA identifiers only. Never expose bootstrap settings."""
     try:
-        return func.HttpResponse(json.dumps(auth_config()), mimetype="application/json",
+        tenant, audience, client = configuration()
+        data = {"tenant_id": tenant, "client_id": client, "scope": f"api://{audience}/access_as_user"}
+        return func.HttpResponse(json.dumps(data), mimetype="application/json",
                                  headers={"Cache-Control": "no-store"})
-    except KnowledgeError as exc:
-        return knowledge_error_response(exc)
+    except AccountAuthError as exc:
+        return func.HttpResponse(json.dumps({"error": str(exc)}), status_code=exc.status,
+                                 mimetype="application/json", headers={"Cache-Control": "no-store"})
 
 
-# The Functions host delegates authentication to explicit JWT verification below.
-# No code path reaches storage until authorize_write succeeds.
 @app.route(route="knowledge", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
 def create_knowledge(req: func.HttpRequest) -> func.HttpResponse:
-    return write_knowledge(req)
+    return guidance_response(req, lambda user: write_knowledge(req, user))
 
 
 @app.route(route="knowledge/{reference_id}", methods=["PUT", "DELETE"],
            auth_level=func.AuthLevel.ANONYMOUS)
 def change_knowledge(req: func.HttpRequest) -> func.HttpResponse:
-    return write_knowledge(req)
+    return guidance_response(req, lambda user: write_knowledge(req, user))
 
 
-def write_knowledge(req: func.HttpRequest) -> func.HttpResponse:
+def write_knowledge(req: func.HttpRequest, editor) -> func.HttpResponse:
     try:
-        editor = authorize_write(req)
         method = req.method.upper()
         payload = None
         if method != "DELETE":
@@ -856,7 +894,7 @@ def write_knowledge(req: func.HttpRequest) -> func.HttpResponse:
             method, payload=payload, reference_id=req.route_params.get("reference_id"),
             etag=req.headers.get("If-Match"), knowledge_file=req.params.get("knowledge_file"))
         logging.info("Knowledge write completed: method=%s reference_id=%s editor=%s",
-                     method, result["reference_id"], editor["oid"])
+                     method, result["reference_id"], editor["id"])
         return func.HttpResponse(json.dumps(result), status_code=201 if method == "POST" else 200,
                                  mimetype="application/json", headers={"Cache-Control": "no-store"})
     except KnowledgeError as exc:
@@ -885,6 +923,10 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.route(route="posters", methods=["POST"])
 def upload_poster(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _upload_poster(req, identity))
+
+
+def _upload_poster(req, identity):
     """Receive, validate, and securely store a research poster PDF."""
 
     try:
@@ -940,7 +982,7 @@ def upload_poster(req: func.HttpRequest) -> func.HttpResponse:
         )
 
         poster_id = str(uuid.uuid4())
-        blob_name = f"{poster_id}.pdf"
+        blob_name = f"{identity_key(identity)}/{poster_id}.pdf"
 
         blob_service = get_blob_service_client()
 
@@ -963,7 +1005,7 @@ def upload_poster(req: func.HttpRequest) -> func.HttpResponse:
         
         rendered = render_poster_image(file_bytes)
 
-        image_blob_name = f"{poster_id}.png"
+        image_blob_name = f"{identity_key(identity)}/{poster_id}.png"
 
         image_blob_client = blob_service.get_blob_client(
             container=container_name,
@@ -1004,7 +1046,7 @@ def upload_poster(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         print(
             f"PosterIQ upload error: "
-            f"{type(exc).__name__}: {exc}"
+            f"{type(exc).__name__}"
         )
 
         return func.HttpResponse(
@@ -1022,6 +1064,10 @@ def upload_poster(req: func.HttpRequest) -> func.HttpResponse:
     methods=["POST"]
 )
 def extract_poster(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _extract_poster(req, identity))
+
+
+def _extract_poster(req, identity):
     """
     Extract and organize poster content using
     Azure AI Document Intelligence.
@@ -1055,7 +1101,7 @@ def extract_poster(req: func.HttpRequest) -> func.HttpResponse:
             "posters"
         )
 
-        blob_name = f"{poster_id}.pdf"
+        blob_name = f"{identity_key(identity)}/{poster_id}.pdf"
 
         blob_service = get_blob_service_client()
 
@@ -1102,7 +1148,7 @@ def extract_poster(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         print(
             f"PosterIQ extraction error: "
-            f"{type(exc).__name__}: {exc}"
+            f"{type(exc).__name__}"
         )
 
         return func.HttpResponse(
@@ -1116,6 +1162,10 @@ def extract_poster(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.route(route="ai-test", methods=["GET"])
 def ai_test(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _ai_test(req, identity))
+
+
+def _ai_test(req, identity):
     """
     Minimal Azure OpenAI connectivity test.
     """
@@ -1146,7 +1196,7 @@ def ai_test(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as exc:
-        print(f"Azure OpenAI test failed: {type(exc).__name__}: {exc}")
+        print(f"Azure OpenAI test failed: {type(exc).__name__}")
 
         return func.HttpResponse(
             json.dumps({
@@ -1168,6 +1218,10 @@ def ai_test(req: func.HttpRequest) -> func.HttpResponse:
     auth_level=func.AuthLevel.ANONYMOUS
 )
 def preview_poster(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _preview_poster(req, identity))
+
+
+def _preview_poster(req, identity):
     """
     Return the rendered PNG preview for an uploaded poster.
 
@@ -1207,7 +1261,7 @@ def preview_poster(req: func.HttpRequest) -> func.HttpResponse:
 
         image_blob = blob_service.get_blob_client(
             container=container_name,
-            blob=f"{poster_id}.png"
+            blob=f"{identity_key(identity)}/{poster_id}.png"
         )
 
         if not image_blob.exists():
@@ -1226,14 +1280,14 @@ def preview_poster(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="image/png",
             status_code=200,
             headers={
-                "Cache-Control": "private, max-age=3600"
+                "Cache-Control": "no-store"
             }
         )
 
     except Exception as exc:
         print(
             f"Poster preview failed for {poster_id}: "
-            f"{type(exc).__name__}: {exc}"
+            f"{type(exc).__name__}"
         )
 
         return func.HttpResponse(
@@ -1254,6 +1308,10 @@ def preview_poster(req: func.HttpRequest) -> func.HttpResponse:
     methods=["POST"]
 )
 def review_poster(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _review_poster(req, identity))
+
+
+def _review_poster(req, identity):
     """
     Generate a PosterIQ review using Document Intelligence,
     the rendered poster image, curated guidance, and Azure OpenAI.
@@ -1290,12 +1348,12 @@ def review_poster(req: func.HttpRequest) -> func.HttpResponse:
 
         pdf_blob = blob_service.get_blob_client(
             container=container_name,
-            blob=f"{poster_id}.pdf"
+            blob=f"{identity_key(identity)}/{poster_id}.pdf"
         )
 
         image_blob = blob_service.get_blob_client(
             container=container_name,
-            blob=f"{poster_id}.png"
+            blob=f"{identity_key(identity)}/{poster_id}.png"
         )
 
         if not pdf_blob.exists():
@@ -1364,7 +1422,7 @@ def review_poster(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         print(
             f"PosterIQ review error: "
-            f"{type(exc).__name__}: {exc}"
+            f"{type(exc).__name__}"
         )
 
         return func.HttpResponse(
@@ -1378,6 +1436,10 @@ def review_poster(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.route(route="builder/{action}", methods=["POST"])
 def poster_builder_action(req: func.HttpRequest) -> func.HttpResponse:
+    return account_response(req, lambda identity: _poster_builder_action(req, identity))
+
+
+def _poster_builder_action(req, identity):
     """Stateless AI actions; the browser owns the author's editable document."""
     action = req.route_params.get("action")
     if action == "article":
@@ -1435,38 +1497,6 @@ def import_builder_article(req: func.HttpRequest) -> func.HttpResponse:
         return func.HttpResponse(json.dumps({"error": "The article could not be drafted. Your existing poster is unchanged. Please retry or continue from your own notes."}), mimetype="application/json", status_code=502)
 
 
-# Account routes always validate a delegated API token, even during staged rollout.
-from account_auth import verified_claims, AccountAuthError
-from user_roles import VerifiedIdentity
-from user_store import UserStore
-from poster_store import PosterStore
-from azure.core.exceptions import ResourceNotFoundError, ResourceModifiedError, ResourceExistsError, AzureError
-
-
-def account_response(req, operation):
-    try:
-        claims = verified_claims(req)
-        email = claims.get("preferred_username") or claims.get("upn") or ""
-        identity = VerifiedIdentity("aad:" + claims["tid"], claims["oid"], email)
-        result = operation(identity)
-        return func.HttpResponse(json.dumps(result), mimetype="application/json",
-                                 headers={"Cache-Control": "no-store"})
-    except AccountAuthError as exc:
-        status, message = exc.status, str(exc)
-    except PermissionError:
-        status, message = 403, "Access denied."
-    except ResourceNotFoundError:
-        status, message = 404, "Resource not found."
-    except (ResourceModifiedError, ResourceExistsError):
-        status, message = 409, "Resource changed. Reload and retry."
-    except (ValueError, TypeError):
-        status, message = 400, "Invalid request."
-    except (AzureError, RuntimeError, KeyError):
-        status, message = 503, "Account storage unavailable."
-    return func.HttpResponse(json.dumps({"error": message}), status_code=status,
-                             mimetype="application/json", headers={"Cache-Control": "no-store"})
-
-
 @app.route(route="account/me", methods=["GET"])
 def account_me(req):
     return account_response(req, lambda identity: UserStore().register(identity))
@@ -1493,6 +1523,8 @@ def account_posters(req):
         store = PosterStore()
         if req.method == "GET":
             return {"posters": store.list(identity)}
+        if len(req.get_body()) > MAX_FILE_SIZE:
+            raise ValueError("Draft exceeds 25 MB")
         payload = req.get_json()
         if not isinstance(payload, dict):
             raise ValueError("Object required")
@@ -1508,11 +1540,13 @@ def account_poster(req):
         if req.method == "GET":
             return store.get(identity, poster_id)
         etag = req.headers.get("If-Match")
-        if not etag or etag == "*":
+        if not etag or "*" in etag or "," in etag or etag != etag.strip():
             raise ValueError("Current version required")
         if req.method == "DELETE":
             store.delete(identity, poster_id, etag)
             return {"deleted": True}
+        if len(req.get_body()) > MAX_FILE_SIZE:
+            raise ValueError("Draft exceeds 25 MB")
         payload = req.get_json()
         if not isinstance(payload, dict):
             raise ValueError("Object required")

@@ -78,6 +78,7 @@ class ArticleTests(unittest.TestCase):
         self.assertEqual(figure_regions(page,page.get_text('blocks',sort=True)),[])
         doc.close()
 
+    @patch.object(function_app, "verified_claims", new=lambda req: {"tid": "test", "oid": "author"})
     def test_multipart_article_route_returns_unapproved_source_linked_drafts(self):
         pdf=pdf_fixture();article=extract_article(pdf,'paper.pdf')
         response={'title':'Study','authors':'Authors','affiliations':'Institute','citation':'',

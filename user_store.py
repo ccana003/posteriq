@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient
 from user_roles import bootstrap_role, can_assign_role
 
@@ -26,13 +26,18 @@ class UserStore:
 
     def transaction(self, operation):
         # Registry and audit events share one conditional write, preventing lost updates.
-        try:
-            self.blob.upload_blob(json.dumps({"users": {}, "audit": []}), overwrite=False)
-        except ResourceExistsError:
-            pass
         for _ in range(5):
-            download = self.blob.download_blob()
-            state = json.loads(download.readall())
+            try:
+                download = self.blob.download_blob()
+                state = json.loads(download.readall())
+            except ResourceNotFoundError as exc:
+                if exc.error_code == "ContainerNotFound":
+                    raise RuntimeError("Registry unavailable") from exc
+                try:
+                    self.blob.upload_blob(json.dumps({"users": {}, "audit": []}), overwrite=False)
+                except ResourceExistsError:
+                    pass
+                continue
             result, changed = operation(state)
             if not changed:
                 return result
@@ -49,15 +54,22 @@ class UserStore:
         def operation(state):
             users = state["users"]
             existing = users.get(key)
-            if existing:
-                return dict(existing), False
-            role = bootstrap_role(identity)
-            if role == "super_administrator" and any(u["role"] == role for u in users.values()):
-                raise PermissionError("Bootstrap already completed; migration requires operator review")
-            user = {"id": key, "email": identity.email, "role": role, "created_at": now()}
+            profile = {"email": identity.email, "name": identity.name}
+            user = existing or {"id": key, "created_at": now(), "role": "researcher"}
+            changed = not existing or any(user.get(k) != v for k, v in profile.items())
+            user.update(profile)
+            # Also handle a first sign-in before the operator set bootstrap values.
+            if user["role"] != "super_administrator" and bootstrap_role(identity) == "super_administrator":
+                if any(u["role"] == "super_administrator" for u in users.values()):
+                    raise PermissionError("Bootstrap already completed")
+                user["role"] = "super_administrator"
+                changed = True
+                state["audit"].append({"at": now(), "actor": key, "target": key, "action": "bootstrap"})
+            if not existing:
+                state["audit"].append({"at": now(), "actor": key, "target": key,
+                                       "action": "register", "role": user["role"]})
             users[key] = user
-            state["audit"].append({"at": now(), "actor": key, "target": key, "action": "register", "role": role})
-            return dict(user), True
+            return dict(user), changed
         return self.transaction(operation)
 
     def list_users(self, actor):

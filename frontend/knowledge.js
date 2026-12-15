@@ -1,10 +1,3 @@
-const API_BASE_URL =
-    window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1"
-        ? "http://localhost:7071/api"
-        : "https://posteriq-api-dme7bwfug7azd9h3.westus3-01.azurewebsites.net/api";
-
-
 const recordsContainer = document.getElementById("knowledgeRecords");
 const searchInput = document.getElementById("knowledgeSearch");
 const areaFilter = document.getElementById("reviewAreaFilter");
@@ -12,91 +5,20 @@ const areaFilter = document.getElementById("reviewAreaFilter");
 let knowledgeRecords = [];
 let knowledgeSources = [];
 let editingRecord = null;
-let authClient = null;
-let authConfiguration = null;
-let signingIn = false;
 const managerStatus = document.getElementById("knowledgeStatus");
-const signInButton = document.getElementById("knowledgeSignIn");
 
 function showStatus(message) {
     managerStatus.textContent = message;
 }
 
-async function initializeKnowledgeAuth() {
-    try {
-        const response = await fetch(`${API_BASE_URL}/knowledge/access`);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Knowledge editing is unavailable.");
-        authConfiguration = data;
-        if (data.mode === "public") {
-            signInButton.hidden = true;
-            showStatus("You can add, edit and delete guidance. Sign-in is not required.");
-            return;
-        }
-        if (!window.msal) throw new Error("The sign-in library could not load. Refresh to retry.");
-        authClient = new window.msal.PublicClientApplication({
-            auth: {
-                clientId: data.client_id,
-                authority: `https://login.microsoftonline.com/${data.tenant_id}`,
-                redirectUri: new URL("knowledge-auth.html", window.location.href).href
-            },
-            cache: { cacheLocation: "sessionStorage" }
-        });
-        await authClient.initialize();
-        signInButton.disabled = false;
-        showStatus("Viewing guidance. Sign in as a Knowledge Editor to make changes.");
-    } catch (error) {
-        showStatus(error.message);
-    }
-}
-
-async function editorToken(interactive = false) {
-    if (!authClient) throw new Error("Knowledge editing is not configured or sign-in could not load.");
-    const account = authClient.getActiveAccount() || authClient.getAllAccounts()[0];
-    if (account && !interactive) {
-        try {
-            return (await authClient.acquireTokenSilent({
-                account, scopes: [authConfiguration.scope]
-            })).accessToken;
-        } catch (error) {
-            if (!interactive) throw new Error("Your sign-in expired. Click Sign in to edit, then retry.");
-        }
-    } else if (!interactive) {
-        throw new Error("Click Sign in to edit before saving or deleting guidance.");
-    }
-    const result = await authClient.acquireTokenPopup({
-        scopes: [authConfiguration.scope], prompt: "select_account"
-    });
-    authClient.setActiveAccount(result.account);
-    return result.accessToken;
-}
-
-signInButton.addEventListener("click", async () => {
-    if (signingIn) return;
-    signingIn = true;
-    signInButton.disabled = true;
-    try {
-        await editorToken(true);
-        showStatus("Signed in. Changes require the Knowledge Editor role.");
-    } catch (error) {
-        showStatus(error.message || "Sign-in was cancelled. Your guidance has not changed.");
-    } finally {
-        signingIn = false;
-        signInButton.disabled = false;
-    }
-});
-
 async function knowledgeWrite(url, method, payload, record) {
     const headers = {};
-    if (authConfiguration?.mode !== "public") {
-        headers.Authorization = `Bearer ${await editorToken()}`;
-    }
     if (payload) headers["Content-Type"] = "application/json";
     if (record) {
         if (!record.etag) throw new Error("This guidance has no editable version. Reload the knowledge base.");
         headers["If-Match"] = record.etag;
     }
-    const response = await fetch(url, {
+    const response = await PosterAccount.request(url, {
         method, headers, body: payload ? JSON.stringify(payload) : undefined
     });
     let data = {};
@@ -105,7 +27,7 @@ async function knowledgeWrite(url, method, payload, record) {
         const fallback = {
             400: "Check the guidance fields and try again.",
             401: "Sign in to edit, then retry your change.",
-            403: "Your account needs the Knowledge Editor role. Contact the administrator.",
+            403: "Your account needs Guidance access. Contact the administrator.",
             409: "This ID already exists or another write is in progress. Review your entry and retry.",
             412: "This document changed. Reload the page before editing or deleting. Your draft is still in the form.",
             428: "Reload the page to obtain the latest guidance version."
@@ -182,7 +104,7 @@ function renderRecords(records) {
             deleteButton.textContent = "Deleting…";
             try {
                 const data = await knowledgeWrite(
-                    `${API_BASE_URL}/knowledge/${encodeURIComponent(record.reference_id)}?knowledge_file=${encodeURIComponent(record.knowledge_file)}`,
+                    `/knowledge/${encodeURIComponent(record.reference_id)}?knowledge_file=${encodeURIComponent(record.knowledge_file)}`,
                     "DELETE", null, record);
                 await loadKnowledge();
                 showStatus(data.message);
@@ -322,7 +244,7 @@ function populateSourceDocuments() {
 
 async function loadKnowledge() {
     try {
-        const response = await fetch(`${API_BASE_URL}/knowledge`, { cache: "no-store" });
+        const response = await PosterAccount.request(`/knowledge`, { cache: "no-store" });
 
         if (!response.ok) {
             throw new Error("Knowledge request failed.");
@@ -355,8 +277,10 @@ async function loadKnowledge() {
 searchInput.addEventListener("input", applyFilters);
 areaFilter.addEventListener("change", applyFilters);
 
-loadKnowledge();
-initializeKnowledgeAuth();
+PosterAccount.ready.then(async () => {
+    if (document.querySelector("main").hidden) return;
+    showStatus(await loadKnowledge() ? "You can add, edit and delete guidance." : "Unable to load guidance.");
+});
 
 const guidanceModal = document.getElementById("guidanceModal");
 const addGuidanceButton = document.getElementById("addGuidanceButton");
@@ -500,8 +424,8 @@ guidanceForm.addEventListener("submit", async event => {
     try {
         const record = editingRecord;
         const requestUrl = record
-            ? `${API_BASE_URL}/knowledge/${encodeURIComponent(record.reference_id)}`
-            : `${API_BASE_URL}/knowledge`;
+            ? `/knowledge/${encodeURIComponent(record.reference_id)}`
+            : `/knowledge`;
         const data = await knowledgeWrite(requestUrl, record ? "PUT" : "POST", payload, record);
         guidanceForm.dataset.saving = "false";
         hideGuidanceModal();

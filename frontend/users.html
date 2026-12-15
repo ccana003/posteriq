@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>PosterIQ | User management</title>
+
+    <link rel="stylesheet" href="styles.css?v=10">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg?v=1">
+    <meta name="theme-color" content="#005030">
+    <link rel="stylesheet" href="account.css">
+</head>
+
+<body>
+
+        <header class="site-header">
+        <div class="header-inner">
+            <a href="index.html" class="brand institutional-brand" aria-label="PosterIQ home">
+                <img src="assets/ctsi-logo.jpg" alt="Miami Clinical and Translational Science Institute" class="ctsi-logo">
+                <span class="brand-divider" aria-hidden="true"></span>
+                <span class="product-brand"><strong>Poster<span>IQ</span></strong><small>Research Poster Tools</small></span>
+            </a>
+            <nav class="header-actions" aria-label="Main navigation">
+                <a href="builder.html" class="knowledge-manager-link">Build a poster</a>
+                <a href="index.html" class="knowledge-manager-link">Review a PDF</a>
+                <a id="postersLink" class="knowledge-manager-link" href="my-posters.html" hidden>My Posters</a>
+                <a id="guidanceLink" class="knowledge-manager-link" href="knowledge.html" hidden>Guidance</a>
+                <a id="usersLink" class="knowledge-manager-link" href="users.html" aria-current="page" hidden>Users</a>
+                <details id="accountProfile" hidden>
+                    <summary id="accountName">My account</summary>
+                    <div><p id="accountDetails"></p><button id="accountLogout" type="button">Sign out</button></div>
+                </details>
+            </nav>
+        </div>
+    </header>
+    <div id="accountGate" role="status"><span id="accountStatus">Checking your Microsoft session…</span>
+        <button type="button" id="accountConnect" hidden></button>
+    </div>
+
+
+    <main class="account-page" data-access="users" hidden>
+        <div class="account-heading"><h1>User management</h1></div>
+        <p>People appear after their first sign-in. Changes take effect on the next request.</p>
+        <label>Search <input type="search" id="accountSearch" placeholder="Name or email"></label>
+        <p id="listStatus" role="status">Loading…</p>
+        <ul id="accountList"></ul>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js" integrity="sha384-B5PXeUfgiegchZiX5iMRssMrHd9NfPhFnITob1HyW1CY76udptWpBsniaDsH/+BY" crossorigin="anonymous"></script>
+    <script src="account.js"></script>
+    <script src="account-list.js"></script>
+</body></html>

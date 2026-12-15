@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="styles.css?v=10">
     <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg?v=1">
     <meta name="theme-color" content="#005030">
+    <link rel="stylesheet" href="account.css">
 </head>
 
 <body>
@@ -24,14 +25,22 @@
             <nav class="header-actions" aria-label="Main navigation">
                 <a href="builder.html" class="knowledge-manager-link">Build a poster</a>
                 <a href="index.html" class="knowledge-manager-link" aria-current="page">Review a PDF</a>
-                <a href="knowledge.html" class="knowledge-manager-link">Guidance</a>
-                <span class="header-badge"><span class="header-badge-dot" aria-hidden="true"></span>Research Tool</span>
+                <a id="postersLink" class="knowledge-manager-link" href="my-posters.html" hidden>My Posters</a>
+                <a id="guidanceLink" class="knowledge-manager-link" href="knowledge.html" hidden>Guidance</a>
+                <a id="usersLink" class="knowledge-manager-link" href="users.html" hidden>Users</a>
+                <details id="accountProfile" hidden>
+                    <summary id="accountName">My account</summary>
+                    <div><p id="accountDetails"></p><button id="accountLogout" type="button">Sign out</button></div>
+                </details>
             </nav>
         </div>
     </header>
+    <div id="accountGate" role="status"><span id="accountStatus">Checking your Microsoft session…</span>
+        <button type="button" id="accountConnect" hidden></button>
+    </div>
 
 
-    <main>
+    <main hidden>
 
         <!-- =========================================================
              INTRO
@@ -650,6 +659,9 @@
             <div><h2 id="viewerTitle">Poster preview</h2><p id="viewerModeLabel" role="status"></p></div>
             <button id="closePosterViewer" class="secondary-button" type="button">Close preview</button>
         </header>
+    <div id="accountGate" role="status"><span id="accountStatus">Checking your Microsoft session…</span>
+        <button type="button" id="accountConnect" hidden></button>
+    </div>
         <div class="viewer-toolbar">
             <div class="viewer-mode-buttons" aria-label="Poster version">
                 <button id="viewerOriginalButton" class="secondary-button" type="button" aria-pressed="true">Original</button>
@@ -674,8 +686,10 @@
     </dialog>
 
 
-    <script src="mockup.js?v=7"></script>
-    <script src="app.js?v=7"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js" integrity="sha384-B5PXeUfgiegchZiX5iMRssMrHd9NfPhFnITob1HyW1CY76udptWpBsniaDsH/+BY" crossorigin="anonymous"></script>
+    <script src="account.js"></script>
+    <script src="mockup.js?v=accounts-1"></script>
+    <script src="app.js?v=accounts-1"></script>
 
 </body>
 

@@ -10,6 +10,7 @@ class VerifiedIdentity:
     provider: str
     subject: str
     email: str
+    name: str = ""
 
 def bootstrap_role(identity: VerifiedIdentity) -> str:
     """Require an exact configured provider, subject and email; never email alone."""
