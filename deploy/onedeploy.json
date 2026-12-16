@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "resources": [
+    {
+      "name": "posteriq-api/onedeploy",
+      "type": "Microsoft.Web/sites/extensions",
+      "apiVersion": "2022-09-01",
+      "location": "westus3",
+      "properties": {
+        "packageUri": "https://raw.githubusercontent.com/ccana003/posteriq/2a0690ee6da76b06dee663696ff23e790c4b9f16/deploy/released-package.zip",
+        "remoteBuild": true
+      }
+    }
+  ]
+}
