@@ -47,10 +47,11 @@ If Microsoft reports **AADSTS50011**, compare the exact scheme, hostname and pat
 
 ## 2. Entra registrations and consent
 
-- **API registration**. Use a single-tenant registration for the Function App. Set Microsoft Graph manifest `api.requestedAccessTokenVersion` to `2`. In **Expose an API**, use `api://<API application client ID>` and enable the delegated scope `access_as_user`.
+- **API registration**. Use a single-tenant registration for the Function App. Keep the registered token version. The API validates v1 and v2 access tokens independently. In **Expose an API**, use `api://<API application client ID>` and enable the delegated scope `access_as_user`.
 - **Browser registration**. Use a single-tenant browser client distinct from the API. Preserve any existing Web configuration on a shared client. Add the exact staging URL `https://<staging-site>/account-auth.html` under **Authentication → Single-page application**. Add each approved host separately. Keep the SWA Web callback in place. Use authorization code with PKCE for the SPA. Leave the working Web login settings intact. The SPA requires no secret.
 - In **API permissions**, grant the browser client the API's delegated `access_as_user` permission and obtain tenant consent as required. Restrict the enterprise applications to the approved user population using IT's assignment policy. Tenant membership alone may include guest accounts. Prefer separate staging registrations and storage so test tokens and data cannot be used in production.
-- The Function App must accept the bearer request at the host and pass the Authorization header to Python. The HTTP bindings use Anonymous so a shared Function key is unnecessary. Python validates Microsoft RS256 signatures, lifetime, issuer, v2 audience, tenant, user object ID, authorized browser client and exact delegated scope. Only health and public client configuration are open. No identity headers or SWA roles authorize API calls.
+- The Function App must accept the bearer request at the host and pass the Authorization header to Python. The HTTP bindings use Anonymous so a shared Function key is unnecessary. Python validates Microsoft RS256 signatures, lifetime, issuer, version-specific audience, tenant, user object ID, authorized browser client and exact delegated scope. Only health and public client configuration are open. No identity headers or SWA roles authorize API calls.
+- The Microsoft sign-in endpoint version does not determine the API access token version. For v1 require the tenant issuer `https://sts.windows.net/<tenant-id>/`, audience `api://<api-id>`, and the approved client in `appid`. For v2 require `https://login.microsoftonline.com/<tenant-id>/v2.0`, the bare API GUID, and `azp`. Each profile uses its own tenant signing keys and requires `access_as_user`. In the host provider allow only the API's own audience values, keep the approved client and tenant restrictions, and test the issued version before cutover.
 
 ## 3. Staging Function App settings
 
@@ -64,7 +65,7 @@ Use **Settings → Environment variables → App settings** on the test Function
 | `POSTERIQ_STORAGE_CONNECTION_STRING` | Private staging storage connection, ideally a Key Vault reference |
 | `POSTERIQ_BOOTSTRAP_PROVIDER` | `aad:<lowercase-tenant-guid>` |
 | `POSTERIQ_BOOTSTRAP_SUBJECT` | Intended administrator's lowercase **user Object ID** from Entra Users in this tenant. Do not use the application ID, SWA userId or pairwise sub claim |
-| `POSTERIQ_BOOTSTRAP_EMAIL` | Same user's verified sign-in address matching the token's preferred_username, falling back to upn then email |
+| `POSTERIQ_BOOTSTRAP_EMAIL` | Same user's verified sign-in address matching the token's preferred_username, falling back to upn, email and unique_name |
 
 If the administrator cannot open Entra Users, they can confirm their own directory and object identifiers through the [authenticated SWA profile](https://learn.microsoft.com/en-us/azure/static-web-apps/user-information) after signing in. In `/.auth/me`, confirm `identityProvider` is `aad`, the correct signed-in account and tenant, and the claim whose type ends in `/objectidentifier`. Use its value privately in the bootstrap settings. Do not post the full profile response. This check aids configuration only. The API never accepts a browser-supplied profile as proof of identity.
 

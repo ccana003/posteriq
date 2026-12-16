@@ -255,7 +255,7 @@ class KnowledgeApiTests(unittest.TestCase):
         self.storage_mock.assert_not_called()
 
     def test_invalid_tokens_wrong_issuer_audience_expiration_and_signature(self):
-        tokens = ['bad-token', self.token({'exp': time.time() - 100}),
+        tokens = ['bad-token', self.token({'ver': '1.0'}), self.token({'exp': time.time() - 100}),
                   self.token({'aud': SPA}), self.token({'iss': 'https://evil.invalid'}),
                   self.token({'nbf': time.time() + 300}), self.token(key=self.other_key)]
         for token in tokens:
@@ -264,7 +264,7 @@ class KnowledgeApiTests(unittest.TestCase):
         self.storage_mock.assert_not_called()
 
     def test_signed_in_noneditors_and_app_tokens_rejected(self):
-        for claims in ({'azp': API}, {'idtyp': 'app'}, {'ver': '1.0'}, {'scp': ''},
+        for claims in ({'azp': API}, {'idtyp': 'app'}, {'scp': ''},
                        {'scp': ['Knowledge.Write']}, {'tid': SPA}):
             with self.subTest(claims=claims):
                 self.assertEqual(self.request(token=self.token(claims)).status_code, 403)

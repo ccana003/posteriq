@@ -46,11 +46,30 @@ class AccountTests(unittest.TestCase):
                          ("aad:" + self.tenant, self.owner, "Example"))
         store.reset_mock()
         for changes in [dict(oid="invalid"), dict(oid=None), dict(aud=[self.api, self.web]),
-                        dict(exp=0), dict(iat=time.time()+400), dict(iss="invalid")]:
+                        dict(exp=0), dict(iat=time.time()+400), dict(iss="invalid"),
+                        dict(ver="1.0"), dict(ver="3.0")]:
             self.assertEqual(api.account_me(self.request(**changes)).status_code, 401)
-        for changes in [dict(azp=self.api), dict(tid=self.web), dict(ver="1.0"),
+        for changes in [dict(azp=self.api), dict(tid=self.web),
                         dict(scp="other_access_as_user"), dict(scp=None), dict(idtyp="app")]:
             self.assertEqual(api.account_me(self.request(**changes)).status_code, 403)
+        store.register.assert_not_called()
+
+    def test_v1_delegation_requires_registered_uri_issuer_and_appid(self):
+        store = self.enterContext(patch.object(api, "UserStore")).return_value
+        store.register.return_value = {"role": "researcher"}
+        v1 = dict(iss=f"https://sts.windows.net/{self.tenant}/", aud="api://" + self.api,
+                  ver="1.0", appid=self.web, azp=None, unique_name="user@example.invalid")
+        self.assertEqual(api.account_me(self.request(**v1)).status_code, 200)
+        self.keys.assert_called_with(self.tenant, "1.0")
+        self.assertEqual(store.register.call_args.args[0].email, "user@example.invalid")
+        store.reset_mock()
+        for changes in [dict(aud=self.api), dict(aud="api://" + self.web), dict(exp=0),
+                        dict(iss=f"https://login.microsoftonline.com/{self.tenant}/v2.0"),
+                        dict(iss=f"https://sts.windows.net/{self.owner}/")]:
+            self.assertEqual(api.account_me(self.request(**{**v1, **changes})).status_code, 401)
+        for changes in [dict(tid=self.web), dict(appid=self.api), dict(appid=None, azp=self.web),
+                        dict(scp="read"), dict(idtyp="app")]:
+            self.assertEqual(api.account_me(self.request(**{**v1, **changes})).status_code, 403)
         store.register.assert_not_called()
 
     def test_service_outage(self):

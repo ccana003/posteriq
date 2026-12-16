@@ -33,7 +33,8 @@ MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 def account_response(req, operation):
     try:
         claims = verified_claims(req)
-        email = claims.get("preferred_username") or claims.get("upn") or claims.get("email") or ""
+        email = (claims.get("preferred_username") or claims.get("upn") or
+                 claims.get("email") or claims.get("unique_name") or "")
         identity = VerifiedIdentity("aad:" + claims["tid"], claims["oid"], email, claims.get("name") or "")
         result = operation(identity)
         if isinstance(result, func.HttpResponse):

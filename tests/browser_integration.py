@@ -171,9 +171,15 @@ class AccountIntegration(DisposableStorage):
 
             # Reject the initial token once to verify automatic refresh and retry.
             audience = self.audience if self.refreshes else guid()
+            access = dict(aud=audience, azp=self.client, scp="access_as_user")
+            if oid == self.admin:
+                # A v2 MSAL sign-in may issue a v1 access token for this API.
+                access = dict(aud="api://" + audience, appid=self.client, scp="access_as_user",
+                              ver="1.0", iss=f"https://sts.windows.net/{self.tenant}/",
+                              preferred_username=None, upn=login)
             return route.fulfill(headers=cors, json={
                 "token_type": "Bearer", "scope": scope, "expires_in": 3600,
-                "access_token": sign(aud=audience, azp=self.client, scp="access_as_user"),
+                "access_token": sign(**access),
                 "id_token": sign(aud=self.client, nonce=flow["nonce"]), "refresh_token": guid(),
                 "client_info": encode(json.dumps({"uid": oid, "utid": self.tenant}).encode())})
 

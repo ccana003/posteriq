@@ -25,9 +25,10 @@ def configuration():
 
 
 @lru_cache(maxsize=4)
-def signing_keys(tenant):
+def signing_keys(tenant, version):
+    path = "discovery/keys" if version == "1.0" else "discovery/v2.0/keys"
     return PyJWKClient(
-        f"https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys",
+        f"https://login.microsoftonline.com/{tenant}/{path}",
         cache_jwk_set=True, lifespan=3600, timeout=10)
 
 
@@ -40,9 +41,20 @@ def verified_claims(req):
     try:
         if jwt.get_unverified_header(token).get("alg") != "RS256":
             raise ValueError()
-        key = signing_keys(tenant).get_signing_key_from_jwt(token).key
-        claims = jwt.decode(token, key, algorithms=["RS256"], audience=audience,
-                            issuer=f"https://login.microsoftonline.com/{tenant}/v2.0",
+        # Unverified version only selects a fixed validation profile. No URL or
+        # identity is accepted from this read. Validate the signed claims below.
+        version = jwt.decode(token, options={"verify_signature": False}).get("ver")
+        if version == "1.0":
+            issuer = f"https://sts.windows.net/{tenant}/"
+            expected_audience, client_claim = "api://" + audience, "appid"
+        elif version == "2.0":
+            issuer = f"https://login.microsoftonline.com/{tenant}/v2.0"
+            expected_audience, client_claim = audience, "azp"
+        else:
+            raise ValueError()
+        key = signing_keys(tenant, version).get_signing_key_from_jwt(token).key
+        claims = jwt.decode(token, key, algorithms=["RS256"], audience=expected_audience,
+                            issuer=issuer,
                             options={"strict_aud": True, "require": ["exp", "iat", "nbf", "iss", "aud", "tid", "oid", "ver"]})
         oid = uuid.UUID(claims["oid"])
         if not oid.int:
@@ -53,8 +65,8 @@ def verified_claims(req):
     except (jwt.PyJWTError, ValueError, TypeError, AttributeError) as exc:
         raise AccountAuthError("Invalid or expired access token.") from exc
     scope = claims.get("scp")
-    if (claims["ver"] != "2.0" or claims["tid"] != tenant
-            or claims.get("idtyp") == "app" or claims.get("azp") != client or not isinstance(scope, str)
+    if (claims["ver"] != version or claims["tid"] != tenant
+            or claims.get("idtyp") == "app" or claims.get(client_claim) != client or not isinstance(scope, str)
             or "access_as_user" not in scope.split()):
         raise AccountAuthError("This token is not authorized for PosterIQ.", 403)
     return claims
