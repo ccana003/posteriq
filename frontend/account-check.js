@@ -1,4 +1,4 @@
-// Temporary release check. No credentials or personal details are displayed or sent to the API.
+// Temporary release check. Only send the matched access token to the fixed PosterIQ endpoint.
 (async () => {
     const message = document.getElementById("status");
     const button = document.getElementById("connect");
@@ -40,8 +40,22 @@
                 const matches = tid === tenant && scp?.split(" ").includes("access_as_user") &&
                     ((ver === "2.0" && azp === clientId && aud === api && iss === authority + "/v2.0") ||
                      (ver === "1.0" && appid === clientId && aud === "api://" + api && iss === "https://sts.windows.net/" + tenant + "/"));
-                message.textContent = matches ? "Microsoft issued a matching " + version + " delegated access token. Server verification is still required." :
-                    "Microsoft returned a " + version + " token with unexpected claims.";
+                if (!matches) {
+                    message.textContent = "Microsoft returned a " + version + " token with unexpected claims.";
+                    return;
+                }
+                message.textContent = "Checking the PosterIQ API…";
+                try {
+                    const response = await fetch("https://posteriq-api-dme7bwfug7azd9h3.westus3-01.azurewebsites.net/api/health", {
+                        headers: {Authorization: "Bearer " + result.accessToken},
+                        cache: "no-store", credentials: "omit", redirect: "error"
+                    });
+                    const body = response.ok ? await response.json() : null;
+                    message.textContent = "Microsoft issued a matching " + version + " delegated access token. API health request " +
+                        (body?.service === "PosterIQ" && body.status === "ok" ? "succeeded." : "returned HTTP " + response.status + ".");
+                } catch {
+                    message.textContent = "The browser could not verify API health.";
+                }
             } catch (error) {
                 const code = error.message?.match(/AADSTS\d+/)?.[0];
                 message.textContent = code || (interactive ? "Microsoft access could not be confirmed." : "Continue with Microsoft to finish the check.");
