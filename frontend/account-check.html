@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>PosterIQ | Sign-in check</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main>
+<h1>PosterIQ sign-in check</h1>
+<p>This check requests Microsoft access for PosterIQ. It does not create an account or save poster data.</p>
+<p id="status" role="status">Checking sign-in…</p>
+<button hidden type="button" id="connect">Check Microsoft access</button>
+<p><a href="/builder.html">Return to the Poster Builder</a></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js" integrity="sha384-B5PXeUfgiegchZiX5iMRssMrHd9NfPhFnITob1HyW1CY76udptWpBsniaDsH/+BY" crossorigin="anonymous"></script>
+<script src="/account-check.js"></script>
+</body>
+</html>
