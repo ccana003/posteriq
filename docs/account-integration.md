@@ -21,9 +21,9 @@ Use synthetic data only. The local demo intercepts browser requests, supplies te
 
 ## What to confirm before using Azure
 
-- Keep the existing Microsoft Web login and API registration. Ask the directory administrator to check the current registrations and delegated consent before requesting any duplicates. Successful SWA sign-in verifies the Web login only. The API needs a separate access token issued for its audience.
+- Keep the existing Microsoft Web login, API registration and delegated permission. Successful SWA sign-in verifies the Web login only. The API needs a separate access token issued for its audience.
 - The current backend uses Flex Consumption. [Deployment slots are unavailable for this plan](https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-slots). For live testing use a separate, approved test Function App and private staging storage. Ask for existing, approved test resources with no additional cost. If none are available, stay local and keep live acceptance pending. Do not provision services or run metered tests without budget approval. A static preview alone does not provision these resources.
-- The current Azure provider restricts browser client IDs. The approved browser application ID must match both the staging provider's allowed client and `POSTERIQ_WEB_CLIENT_ID`. Keep the API audience and issuer tenant restrictions in place. Ask IT whether the existing Web client can support a separate SPA redirect, or whether a dedicated browser client is required. A dedicated client must be explicitly allowed in the test Function App.
+- The current Azure provider restricts browser client IDs. The approved browser application ID must match both the staging provider's allowed client and `POSTERIQ_WEB_CLIENT_ID`. Keep the API audience and issuer tenant restrictions in place. Use the existing authorized client with the separate SPA return URL. A different test client must be explicitly allowed in the test Function App.
 - Do not save environment variables, change authentication, or upload a package on the live Function App to prepare a test. Plan the production transition only after a successful test using the approved registrations.
 
 ## 1. Preserve the working sign-in
@@ -31,6 +31,19 @@ Use synthetic data only. The local demo intercepts browser requests, supplies te
 Keep the SWA issuer, Web callback `/.auth/login/aad/callback`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` unchanged. For a separate staging site, configure the same tenant's SWA login for that host and register its exact Web callback with IT. Keep the existing employee access policy. Never put a client secret or Function key in static files.
 
 The browser reads `/.auth/me` for the session and sign-in hint. MSAL obtains a separate delegated API access token, using a matching cached account or silent SSO first and an explicit popup if necessary. It checks the provider directory and object ID when present, including the full Microsoft claim names ending in `/tenantid` and `/objectidentifier`. A different directory or object blocks access even when the sign-in addresses match. The address is a browser matching hint when the SWA omits the object ID. Only the API's verified tenant and object ID establish ownership. If neither is available, check the SWA claim mapping. Sign out clears the app's MSAL cache, signals other tabs and goes through `/.auth/logout`. This signs out of PosterIQ. The organization's wider Microsoft session may remain active.
+
+### Domain and redirect checks
+
+For each approved hostname that will serve the account-enabled site, keep both entries on the authorized client. Check them as part of domain setup. DNS alone cannot authorize an OAuth return address.
+
+| Platform | Exact HTTPS address | Purpose |
+| --- | --- | --- |
+| Web | `https://<host>/.auth/login/aad/callback` | Azure Static Web Apps sign-in |
+| Single-page application | `https://<host>/account-auth.html` | Browser API authorization with PKCE |
+
+Keep the Web callback in place. The SPA page is a separate static file at the site root. Keep the existing hostname registered while it is in service. Allow the new origin in Function App CORS before switching users. Use only validated hostnames. Browser recovery drafts are local to each hostname, so save them to My Posters or export JSON before changing domains.
+
+If Microsoft reports **AADSTS50011**, compare the exact scheme, hostname and path in the error with the SPA entry for that client. The Microsoft error may remain in the popup and never reach the app. **AADSTS9002326** indicates an incompatible client platform for browser code redemption. Verify that the return URL is a SPA entry. Keep secrets out of the browser and leave token validation enabled. A successful return still requires an API token and a successful authenticated profile response.
 
 ## 2. Entra registrations and consent
 
@@ -61,7 +74,7 @@ In **Function App → CORS**, allow the exact staging site origin (scheme and ho
 
 ## 4. Package and stage
 
-For routine checks use the local commands below. Feature branch pushes do not start the packaging workflow. Pull requests to main, main pushes and manual runs still run packaging checks without deploying. On GitHub, choose **Actions → Build Azure Functions deployment ZIP → Run workflow**, select **feature/account-integration**, and enter the test Function App HTTPS origin (no path or trailing slash). This is a public address. Never enter a token or other secret. A successful manual run provides separate **posteriq-azure-deployment** and **posteriq-staging-frontend** artifacts. Extract each outer artifact once. When the origin is omitted, only the backend is published as an artifact. The workflow still tests a disposable static bundle locally.
+For routine checks use the local commands below. Feature branch pushes do not start the packaging workflow. Pull requests to main, main pushes and manual runs still run packaging checks without deploying. If the manual workflow with staging inputs is available on GitHub, choose **Actions → Build Azure Functions deployment ZIP → Run workflow**, select **feature/account-integration**, and enter the test Function App HTTPS origin (no path or trailing slash). This is a public address. Never enter a token or other secret. A successful manual run provides separate **posteriq-azure-deployment** and **posteriq-staging-frontend** artifacts. Extract each outer artifact once. When the origin is omitted, only the backend is published as an artifact. The workflow still tests a disposable static bundle locally.
 
 The backend ZIP includes the Python modules, schema, host.json and Linux dependencies. To reproduce on Linux with Python 3.12 from the repository root, run the commands below. Replace the example origin with the staging Function App's HTTPS origin before using the static bundle. The script changes only the packaged copy and rejects the existing production Function App URL. Verify the supplied origin belongs to the staging API. The source frontend retains the existing production API origin, so a bare PR preview is insufficient for isolated testing.
 
@@ -90,7 +103,7 @@ Upload only the API ZIP to the staging Function App. Extract the static ZIP and 
 
 ## Local validation
 
-Use the setup at the top of this page. Omit `--demo` for unattended browser testing. The emulator suite generates a disposable account on loopback. The integrated browser test uses the actual MSAL library with synthetic SWA and identity provider responses, signed test JWTs, the packaged site and the Function handlers. It checks PKCE, token renewal, separate browser profiles, access revocation and administrator isolation. It does not run the Azure Functions host or live Entra, CORS or model services. Other browser suites use deterministic UI fixtures. No Azure secrets are needed.
+Use the setup at the top of this page. Omit `--demo` for unattended browser testing. The emulator suite generates a disposable account on loopback. The integrated browser test uses the actual MSAL library with synthetic SWA and identity provider responses, signed test JWTs, the packaged site and the Function handlers. It checks PKCE, silent and popup sign-in, redirect failures before registration, token renewal, separate browser profiles, access revocation and administrator isolation. It does not run the Azure Functions host or live Entra, CORS or model services. Other browser suites use deterministic UI fixtures. No Azure secrets are needed.
 
 ```bash
 python -m unittest discover -s tests -v

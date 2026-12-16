@@ -96,7 +96,7 @@ class AccountIntegration(DisposableStorage):
                                  content_type=response.mimetype, headers={"Access-Control-Allow-Origin": SITE})
         raise AssertionError(f"Unknown route {request.method} {url.path}")
 
-    def open_session(self, oid, path, *, swa_oid=None, swa_tenant=None):
+    def open_session(self, oid, path, *, swa_oid=None, swa_tenant=None, popup=False, redirect_error=None):
         context = self.browser.new_context(service_workers="block")
         page = context.new_page()
         page.set_default_timeout(10000)
@@ -140,11 +140,17 @@ class AccountIntegration(DisposableStorage):
                 params = {k: v[0] for k, v in parse_qs(url.query).items()}
                 self.assertEqual(params["client_id"], self.client)
                 self.assertEqual(params["redirect_uri"], SITE + "/account-auth.html")
-                self.assertEqual(params["login_hint"], login)
+                if params.get("prompt") != "select_account":
+                    self.assertEqual(params["login_hint"], login)
                 self.assertEqual(params["code_challenge_method"], "S256")
                 self.assertIn(scope, params["scope"].split())
                 flow.update(params, code=guid())
-                fragment = urlencode({"code": flow["code"], "state": params["state"]})
+                result = {"code": flow["code"]}
+                if popup and params.get("prompt") == "none":
+                    result = {"error": "login_required", "error_description": "Interactive sign-in required"}
+                elif redirect_error:
+                    result = {"error": "invalid_request", "error_description": redirect_error + ": private details"}
+                fragment = urlencode({**result, "state": params["state"]})
                 target = json.dumps(params["redirect_uri"] + "#" + fragment)
                 return route.fulfill(content_type="text/html", body=f"<script>location.replace({target})</script>")
             self.assertTrue(url.path.endswith("/token"))
@@ -173,7 +179,15 @@ class AccountIntegration(DisposableStorage):
 
         context.route("**/*", intercept)
         page.goto(SITE + path)
-        if swa_tenant or swa_oid:
+        if popup:
+            page.get_by_role("button", name="Connect Microsoft account").click()
+        if redirect_error:
+            expect(page.locator("#accountStatus")).to_contain_text(redirect_error)
+            expect(page.locator("#accountStatus")).to_contain_text(SITE + "/account-auth.html")
+            expect(page.locator("#accountStatus")).not_to_contain_text("private details")
+            expect(page.locator("main")).to_be_hidden()
+            page.close()
+        elif swa_tenant or swa_oid:
             reason = "different Microsoft directories" if swa_tenant else "Choose the same Microsoft account"
             expect(page.locator("#accountStatus")).to_contain_text(reason, timeout=10000)
             expect(page.locator("main")).to_be_hidden()
@@ -203,6 +217,8 @@ class AccountIntegration(DisposableStorage):
         # Same display address with a mismatched tenant or object must fail before registration.
         self.open_session(self.author, "/builder.html", swa_tenant=guid())
         self.open_session(self.author, "/builder.html", swa_oid=guid())
+        for code in ("AADSTS50011", "AADSTS9002326"):
+            self.open_session(self.author, "/builder.html", redirect_error=code)
         self.assertFalse(self.service.get_blob_client("posteriq-users", "registry.json").exists())
         author = self.open_session(self.author, "/builder.html")
         self.assertEqual(self.refreshes, 1)
@@ -216,7 +232,8 @@ class AccountIntegration(DisposableStorage):
         expect(author.locator("#builderMessage")).to_have_text("Saved to My Posters.")
 
         # A new browser profile has no MSAL session or IndexedDB recovery draft.
-        second = self.open_session(self.author, "/my-posters.html")
+        # Exercise MSAL's real popup when the browser cannot reuse silent sign-in.
+        second = self.open_session(self.author, "/my-posters.html", popup=True)
         open_poster = second.get_by_role("link", name="Cross-device study")
         poster_id = parse_qs(urlsplit(open_poster.get_attribute("href")).query)["workspace"][0]
         open_poster.click()

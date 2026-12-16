@@ -105,6 +105,17 @@ window.PosterAccount = (() => {
         return hint.includes("@") && candidate.username?.toLowerCase() === hint.toLowerCase();
     }
 
+    function redirectProblem(error) {
+        // Only show known codes. Microsoft messages may contain identity and request details.
+        const details = [error?.errorCode, error?.errorMessage, error?.message].join(" ");
+        const code = details.match(/\bAADSTS(50011|9002326)\b/i)?.[1];
+        if (!code) return false;
+        notice("Microsoft could not connect this site to PosterIQ (AADSTS" + code +
+            "). Ask the site administrator to check the single-page application redirect for " +
+            location.origin + "/account-auth.html.", "Retry", () => location.reload());
+        return true;
+    }
+
     async function authenticate(interactive) {
         connect.disabled = true;
         status.textContent = "Connecting your Microsoft account…";
@@ -122,8 +133,12 @@ window.PosterAccount = (() => {
             }
             account = selected;
             client.setActiveAccount(account);
-        } catch {
-            notice("Connect your Microsoft account to use PosterIQ.", "Connect Microsoft account", () => authenticate(true));
+        } catch (error) {
+            if (redirectProblem(error)) return;
+            const message = interactive
+                ? "Microsoft sign-in did not finish. If the window showed AADSTS50011, the site administrator needs to check the sign-in redirect."
+                : "Connect your Microsoft account to use PosterIQ.";
+            notice(message, "Connect Microsoft account", () => authenticate(true));
             return;
         }
         try {
@@ -161,7 +176,7 @@ window.PosterAccount = (() => {
             }
             client = new msal.PublicClientApplication({
                 auth: {clientId: config.client_id, authority: "https://login.microsoftonline.com/" + config.tenant_id,
-                    redirectUri: new URL("account-auth.html", location.href).href},
+                    redirectUri: location.origin + "/account-auth.html"},
                 cache: {cacheLocation: "sessionStorage"}
             });
             await client.initialize();
