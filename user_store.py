@@ -19,8 +19,10 @@ def now():
 
 class UserStore:
     def __init__(self, blob=None):
+        self.service = None
         if blob is None:
             service = BlobServiceClient.from_connection_string(os.environ["POSTERIQ_STORAGE_CONNECTION_STRING"])
+            self.service = service
             blob = service.get_blob_client("posteriq-users", "registry.json")
         self.blob = blob
 
@@ -49,8 +51,29 @@ class UserStore:
                 continue
         raise RuntimeError("Concurrent user changes; retry")
 
+    def _prepare_storage(self):
+        # Called only during explicitly configured bootstrap, after token validation.
+        # Create the poster container first so no registry can be initialized while
+        # poster storage is unavailable. Never change ACLs on an existing container.
+        for name in ("posteriq-user-posters", "posteriq-users"):
+            container = self.service.get_container_client(name)
+            try:
+                properties = container.get_container_properties()
+            except ResourceNotFoundError:
+                try:
+                    container.create_container(public_access=None)
+                except ResourceExistsError:
+                    pass  # Another instance completed setup.
+                properties = container.get_container_properties()
+            if properties.public_access:
+                raise RuntimeError("Private account storage required")
+
     def register(self, identity):
         key = identity_key(identity)
+        bootstrap = bootstrap_role(identity) == "super_administrator"
+        if bootstrap and self.service is not None:
+            self._prepare_storage()
+
         def operation(state):
             users = state["users"]
             existing = users.get(key)
@@ -59,7 +82,7 @@ class UserStore:
             changed = not existing or any(user.get(k) != v for k, v in profile.items())
             user.update(profile)
             # Also handle a first sign-in before the operator set bootstrap values.
-            if user["role"] != "super_administrator" and bootstrap_role(identity) == "super_administrator":
+            if user["role"] != "super_administrator" and bootstrap:
                 if any(u["role"] == "super_administrator" for u in users.values()):
                     raise PermissionError("Bootstrap already completed")
                 user["role"] = "super_administrator"

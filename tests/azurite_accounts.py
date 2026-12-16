@@ -81,6 +81,32 @@ class StorageTests(DisposableStorage):
             return response.get_body()
         return json.loads(response.get_body())
 
+    def test_initial_setup_requires_verified_bootstrap_and_keeps_containers_private(self):
+        # DisposableStorage is a new local emulator. Use a separate container
+        # namespace for this test so no other test's registry is affected.
+        service = self.service
+        class Isolated:
+            def get_container_client(self, name):
+                return service.get_container_client("setup-" + name)
+
+            def get_blob_client(self, name, blob):
+                return service.get_blob_client("setup-" + name, blob)
+
+        isolated = Isolated()
+        names = ["posteriq-users", "posteriq-user-posters"]
+        with patch("user_store.BlobServiceClient.from_connection_string", return_value=isolated):
+            with patch.dict(os.environ, {"POSTERIQ_BOOTSTRAP_PROVIDER": "aad:tenant",
+                                         "POSTERIQ_BOOTSTRAP_SUBJECT": self.a,
+                                         "POSTERIQ_BOOTSTRAP_EMAIL": "same@example.invalid"}):
+                self.call(api.account_me, self.b, status=503)
+                self.assertFalse(any(isolated.get_container_client(n).exists() for n in names))
+                for _ in range(2):
+                    self.assertEqual(self.call(api.account_me, self.a)["role"], "super_administrator")
+                for name in names:
+                    self.assertIsNone(isolated.get_container_client(name).get_container_properties().public_access)
+            self.assertEqual(self.call(api.account_me, self.a)["role"], "super_administrator")
+            self.assertEqual(self.call(api.account_me, self.b)["role"], "researcher")
+
     def test_registration_bootstrap_delegation_and_revocation(self):
         a = self.call(api.account_me, self.a)
         b = self.call(api.account_me, self.b)
