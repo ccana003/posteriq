@@ -72,6 +72,21 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(api.account_me(self.request(**{**v1, **changes})).status_code, 403)
         store.register.assert_not_called()
 
+    def test_bootstrap_rejects_public_storage_without_writing(self):
+        with patch.dict(os.environ, {
+            "POSTERIQ_BOOTSTRAP_PROVIDER": "aad:" + self.tenant,
+            "POSTERIQ_BOOTSTRAP_SUBJECT": self.owner,
+            "POSTERIQ_BOOTSTRAP_EMAIL": "admin@example.invalid",
+            "POSTERIQ_STORAGE_CONNECTION_STRING": "offline",
+        }), patch("user_store.BlobServiceClient.from_connection_string") as factory:
+            service = factory.return_value
+            container = service.get_container_client.return_value
+            container.get_container_properties.return_value.public_access = "blob"
+            response = api.account_me(self.request(preferred_username="admin@example.invalid"))
+            self.assertEqual(response.status_code, 503)
+            container.create_container.assert_not_called()
+            service.get_blob_client.return_value.upload_blob.assert_not_called()
+
     def test_service_outage(self):
         self.keys.return_value.get_signing_key_from_jwt.side_effect = jwt.PyJWKClientConnectionError("private")
         response = api.account_me(self.request())
