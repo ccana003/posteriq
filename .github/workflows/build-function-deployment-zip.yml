@@ -7,6 +7,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      staging_api_origin:
+        description: "Optional staging Function App HTTPS origin, without /api or trailing slash"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -25,12 +30,24 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: -r requirements.txt playwright
           python -m playwright install --with-deps chromium
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify account and poster isolation in disposable Azure Blob storage
+        run: |
+          npm install --prefix "$RUNNER_TEMP/emulator" --ignore-scripts azurite@3.38.0 @azure/msal-browser@3.28.1
+          export PATH="$RUNNER_TEMP/emulator/node_modules/.bin:$PATH"
+          export MSAL_BROWSER_JS="$RUNNER_TEMP/emulator/node_modules/@azure/msal-browser/lib/msal-browser.min.js"
+          python tests/azurite_accounts.py -v
+          python tests/browser_integration.py -v
       - name: Exercise knowledge editing, guided poster building and existing PDF mockups
         run: |
+          python tests/browser_accounts.py
           python tests/browser_knowledge.py
           python tests/browser_builder.py
           python tests/browser_mockup.py
   build-zip:
+    needs: browser-checks
     name: Build and validate deployment package
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -46,6 +63,19 @@ jobs:
         run: node --test tests/*.test.cjs
       - name: Build and test Linux Python deployment ZIP
         run: python scripts/build_deployment_zip.py --output "$RUNNER_TEMP/posteriq-api-deploy.zip"
+      - name: Build and verify the separate static site
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.staging_api_origin || 'https://staging-api.example.invalid' }}
+        run: python scripts/build_frontend_zip.py --api-origin "$STAGING_API_ORIGIN" --output "$RUNNER_TEMP/posteriq-static.zip"
+      - name: Upload static package only when a staging origin was specified
+        if: github.event_name == 'workflow_dispatch' && inputs.staging_api_origin != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: posteriq-staging-frontend
+          path: ${{ runner.temp }}/posteriq-static.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Upload deployment package
         uses: actions/upload-artifact@v4
         with:
@@ -62,5 +92,5 @@ jobs:
           Upload the inner **posteriq-api-deploy.zip**, still zipped, through Azure's manual ZIP deployment.
           It contains backend code and Linux/Python 3.12 dependencies with host.json at the root.
           No Azure deployment or PR merge is performed by this workflow.
-          The frontend must be tested through the separate Static Web Apps PR preview.
+          Package the staging frontend with the test API origin as described in docs/account-integration.md.
           EOF

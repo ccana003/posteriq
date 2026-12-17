@@ -1,0 +1,27 @@
+[hidden] { display: none !important; }
+#accountProfile { position: relative; max-width: 100%; font-size: .9rem; color: var(--brand-green); z-index: 12; }
+#accountProfile summary { cursor: pointer; font-weight: 650; max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#accountProfile div { position: absolute; right: 0; top: 2rem; width: min(18rem, 86vw); padding: 1rem; background: white; border: 1px solid #dde7e2; border-radius: 10px; box-shadow: 0 6px 15px #00352220; }
+#accountDetails { margin: 0 0 1rem; overflow-wrap: anywhere; }
+#accountGate, .account-page { width: min(960px, 92%); margin: 3rem auto; line-height: 1.55; }
+#accountGate { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.account-heading, #accountList li { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.account-heading { justify-content: space-between; }
+.account-page h1 { color: var(--brand-green); font-size: clamp(1.8rem, 4vw, 2.5rem); margin: 0; }
+.account-page input, .account-page select { font: inherit; padding: .55rem; border: 1px solid #889b90; border-radius: 6px; max-width: 100%; }
+.account-page input { margin-left: .5rem; width: min(60vw, 24rem); }
+#accountList { padding: 0; list-style: none; }
+#accountList li { background: white; padding: 1.2rem; border-bottom: 1px solid #dde7e2; }
+#accountList li div { flex: 1 1 16rem; overflow-wrap: anywhere; }
+#accountList a { font-weight: 650; color: var(--brand-green); }
+#accountList small { display: block; color: #505f60; }
+#accountProfile button, #accountGate button, .account-page button, .account-action {
+    cursor: pointer; font: inherit; font-weight: 600; font-size: .9rem; border-radius: 7px;
+    background: var(--brand-green); color: white; padding: .65rem 1rem; border: 0; text-decoration: none;
+}
+.account-page button:disabled { opacity: .55; cursor: default; }
+.account-page .delete-poster { background: white; color: #a42626; border: 1px solid #dcbbbb; }
+@media (max-width: 700px) {
+    #accountProfile { width: 100%; }
+    #accountProfile div { left: 0; right: auto; }
+}

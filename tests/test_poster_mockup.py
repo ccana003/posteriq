@@ -263,6 +263,7 @@ class MockupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "response limit"):
                 function_app.generate_poster_review("id", {}, b"png", [])
 
+    @patch.object(function_app, "verified_claims", new=lambda req: {"tid": "test", "oid": "author"})
     def test_review_endpoint_integrates_model_and_authoritative_regions(self):
         pdf, structure, model_review = fixture()
         model_review["poster_id"] = "12345678-1234-4234-8234-123456789abc"

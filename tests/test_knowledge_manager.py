@@ -12,15 +12,15 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 
 import function_app
-import knowledge_auth
+import account_auth
 from knowledge_manager import KnowledgeError, KnowledgeStore, INTERNAL_FILE, INTERNAL_SOURCE
 
 TENANT = '11111111-1111-1111-1111-111111111111'
 API = '22222222-2222-2222-2222-222222222222'
 SPA = '33333333-3333-3333-3333-333333333333'
 CONFIG = {'POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES': 'false',
-          'POSTERIQ_KNOWLEDGE_TENANT_ID': TENANT,
-          'POSTERIQ_KNOWLEDGE_API_CLIENT_ID': API, 'POSTERIQ_KNOWLEDGE_SPA_CLIENT_ID': SPA}
+          'POSTERIQ_TENANT_ID': TENANT,
+          'POSTERIQ_API_CLIENT_ID': API, 'POSTERIQ_WEB_CLIENT_ID': SPA}
 
 
 def payload(**changes):
@@ -210,8 +210,10 @@ class KnowledgeApiTests(unittest.TestCase):
         self.environment = patch.dict('os.environ', CONFIG)
         self.environment.start()
         self.addCleanup(self.environment.stop)
-        self.keys = patch.object(knowledge_auth, 'signing_keys', return_value=SimpleNamespace(
+        self.keys = patch.object(account_auth, 'signing_keys', return_value=SimpleNamespace(
             get_signing_key_from_jwt=lambda token: SimpleNamespace(key=self.private_key.public_key())))
+        self.users = self.enterContext(patch.object(function_app, 'UserStore')).return_value
+        self.users.register.return_value = {"role": "guidance_manager", "id": "editor"}
         self.keys.start()
         self.addCleanup(self.keys.stop)
         self.container = FakeContainer()
@@ -222,7 +224,8 @@ class KnowledgeApiTests(unittest.TestCase):
     def token(self, changes=None, key=None):
         claims = {'exp': time.time() + 600, 'iat': time.time() - 10, 'nbf': time.time() - 10,
                   'iss': f'https://login.microsoftonline.com/{TENANT}/v2.0', 'aud': API,
-                  'tid': TENANT, 'oid': 'editor-id', 'scp': 'Knowledge.Write', 'roles': ['Knowledge.Editor']}
+                  'tid': TENANT, 'oid': '44444444-4444-4444-4444-444444444444',
+                  'ver': '2.0', 'azp': SPA, 'scp': 'access_as_user'}
         claims.update(changes or {})
         return jwt.encode(claims, key or self.private_key, algorithm='RS256')
 
@@ -252,7 +255,7 @@ class KnowledgeApiTests(unittest.TestCase):
         self.storage_mock.assert_not_called()
 
     def test_invalid_tokens_wrong_issuer_audience_expiration_and_signature(self):
-        tokens = ['bad-token', self.token({'exp': time.time() - 100}),
+        tokens = ['bad-token', self.token({'ver': '1.0'}), self.token({'exp': time.time() - 100}),
                   self.token({'aud': SPA}), self.token({'iss': 'https://evil.invalid'}),
                   self.token({'nbf': time.time() + 300}), self.token(key=self.other_key)]
         for token in tokens:
@@ -261,7 +264,7 @@ class KnowledgeApiTests(unittest.TestCase):
         self.storage_mock.assert_not_called()
 
     def test_signed_in_noneditors_and_app_tokens_rejected(self):
-        for claims in ({'roles': []}, {'roles': 'Knowledge.Editor'}, {'scp': ''},
+        for claims in ({'azp': API}, {'idtyp': 'app'}, {'scp': ''},
                        {'scp': ['Knowledge.Write']}, {'tid': SPA}):
             with self.subTest(claims=claims):
                 self.assertEqual(self.request(token=self.token(claims)).status_code, 403)
@@ -274,7 +277,7 @@ class KnowledgeApiTests(unittest.TestCase):
         self.storage_mock.assert_not_called()
 
     def test_missing_configuration_fails_closed(self):
-        with patch.dict('os.environ', {'POSTERIQ_KNOWLEDGE_TENANT_ID': ''}):
+        with patch.dict('os.environ', {'POSTERIQ_TENANT_ID': ''}):
             self.assertEqual(self.request(token=self.token()).status_code, 503)
         self.storage_mock.assert_not_called()
 
@@ -291,8 +294,8 @@ class KnowledgeApiTests(unittest.TestCase):
                                headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(function_app.create_knowledge(req).status_code, 413)
 
-    def test_public_get_returns_versions_sources_and_preserves_read_behavior(self):
-        req = func.HttpRequest(method='GET', url='/api/knowledge', body=b'')
+    def test_authorized_get_returns_versions_sources_and_preserves_read_behavior(self):
+        req = func.HttpRequest(method='GET', url='/api/knowledge', body=b'', headers={'Authorization': 'Bearer ' + self.token()})
         with patch.dict('os.environ', {'POSTERIQ_STORAGE_CONNECTION_STRING': 'configured'}):
             response = function_app.get_knowledge(req)
         data = json.loads(response.get_body())
@@ -301,32 +304,22 @@ class KnowledgeApiTests(unittest.TestCase):
         self.assertEqual(data['records'][0]['etag'], '"v1"')
         self.assertEqual(len(data['sources']), 2)
 
-    def test_explicit_public_mode_allows_create_edit_delete_without_sign_in(self):
-        with patch.dict('os.environ', {'POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES': 'true',
-                                     'POSTERIQ_KNOWLEDGE_TENANT_ID': ''}):
-            self.assertEqual(self.request().status_code, 201)
-            self.assertEqual(self.request('PUT', payload(reference_id='RULE-1'), version='"v2"').status_code, 200)
-            self.assertEqual(self.request('DELETE', version='"v3"').status_code, 200)
-            req = func.HttpRequest(method='GET', url='/api/knowledge/access', body=b'')
-            self.assertEqual(json.loads(function_app.knowledge_access(req).get_body()), {'mode': 'public'})
-
-    def test_public_mode_keeps_validation_and_concurrency_checks(self):
+    def test_disabled_legacy_switch_and_researcher_access(self):
+        self.users.register.return_value = {"role": "researcher"}
         with patch.dict('os.environ', {'POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES': 'true'}):
-            self.assertEqual(self.request(body=payload(title='')).status_code, 400)
-            self.assertEqual(self.request(body=payload(reference_id='RULE-1')).status_code, 409)
-            self.assertEqual(self.request('DELETE', version='"stale"').status_code, 412)
-            self.assertEqual(self.request('DELETE', version=None).status_code, 428)
-        self.assertFalse(self.container.uploads)
-
-    def test_only_explicit_true_enables_public_mode(self):
-        for value in ('', 'false', '1', 'yes'):
-            with patch.dict('os.environ', {'POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES': value}):
-                self.assertEqual(self.request().status_code, 401)
+            for token, expected in [(None, 401), (self.token({'roles': ['Knowledge.Editor']}), 403)]:
+                for method in ('POST', 'PUT', 'DELETE'):
+                    self.assertEqual(self.request(method, token=token).status_code, expected)
+                headers = {'Authorization': 'Bearer ' + token} if token else {}
+                req = func.HttpRequest(method='GET', url='/api/knowledge', body=b'', headers=headers)
+                self.assertEqual(function_app.get_knowledge(req).status_code, expected)
+        self.storage_mock.assert_not_called()
 
     def test_public_auth_configuration_has_no_secrets(self):
-        req = func.HttpRequest(method='GET', url='/api/knowledge/access', body=b'')
-        data = json.loads(function_app.knowledge_access(req).get_body())
-        self.assertEqual(set(data), {'tenant_id', 'api_client_id', 'client_id', 'scope'})
+        req = func.HttpRequest(method='GET', url='/api/account/config', body=b'')
+        data = json.loads(function_app.account_config(req).get_body())
+        self.assertEqual(data, {'tenant_id': TENANT, 'client_id': SPA,
+                                'scope': f'api://{API}/access_as_user'})
 
 
 if __name__ == '__main__':

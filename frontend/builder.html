@@ -3,6 +3,7 @@
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PosterIQ | Build a poster</title><link rel="stylesheet" href="styles.css?v=10"><link rel="stylesheet" href="builder.css?v=5">    <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg?v=1">
     <meta name="theme-color" content="#005030">
+    <link rel="stylesheet" href="account.css">
 </head>
 <body class="builder-page">
     <header class="site-header">
@@ -15,15 +16,23 @@
             <nav class="header-actions" aria-label="Main navigation">
                 <a href="builder.html" class="knowledge-manager-link" aria-current="page">Build a poster</a>
                 <a href="index.html" class="knowledge-manager-link">Review a PDF</a>
-                <a href="knowledge.html" class="knowledge-manager-link">Guidance</a>
-                <span class="header-badge"><span class="header-badge-dot" aria-hidden="true"></span>Research Tool</span>
+                <a id="postersLink" class="knowledge-manager-link" href="my-posters.html" hidden>My Posters</a>
+                <a id="guidanceLink" class="knowledge-manager-link" href="knowledge.html" hidden>Guidance</a>
+                <a id="usersLink" class="knowledge-manager-link" href="users.html" hidden>Users</a>
+                <details id="accountProfile" hidden>
+                    <summary id="accountName">My account</summary>
+                    <div><p id="accountDetails"></p><button id="accountLogout" type="button">Sign out</button></div>
+                </details>
             </nav>
         </div>
     </header>
-<main class="builder-main">
+    <div id="accountGate" role="status"><span id="accountStatus">Checking your Microsoft session…</span>
+        <button type="button" id="accountConnect" hidden></button>
+    </div>
+<main class="builder-main" hidden>
 <div class="builder-heading"><div><p class="eyebrow">Create with your evidence</p><h1>Build your poster</h1><p>Share your information one section at a time. Review the wording, approve it, and watch your poster take shape.</p></div><span id="saveStatus" role="status">Opening saved draft…</span></div>
-<div class="builder-toolbar"><label>Layout <select id="builderTemplate"><option value="ctsi-1">CTSI Layout 1</option><option value="ctsi-2">CTSI Layout 2</option><option value="ctsi-3">CTSI Layout 3</option><option value="ctsi-4">CTSI Layout 4</option><option value="ctsi-5">CTSI Layout 5</option><option value="ctsi-6">CTSI Pilots/EAC – Completed Research</option><option value="ctsi-7">CTSI Pilots/EAC – Research in Progress</option></select></label><label>Zoom <select id="builderZoom"><option value="fit">Fit poster</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button id="compareTemplates" type="button">Compare layouts</button><button id="downloadPoster" type="button">Download mockup PNG</button><button id="backupDraft" type="button">Save editable draft</button><label class="builder-file-button">Open draft<input id="importDraft" type="file" accept=".json,application/json"></label></div>
-<p class="builder-notice">Choose from seven CTSI-based layouts. These are draft renderings; verify against the original PowerPoint before printing. Drafts save on this browser and device. Save an editable draft file to keep a backup or move devices. The PNG is a mockup, not a print-ready poster.</p>
+<div class="builder-toolbar"><label>Layout <select id="builderTemplate"><option value="ctsi-1">CTSI Layout 1</option><option value="ctsi-2">CTSI Layout 2</option><option value="ctsi-3">CTSI Layout 3</option><option value="ctsi-4">CTSI Layout 4</option><option value="ctsi-5">CTSI Layout 5</option><option value="ctsi-6">CTSI Pilots/EAC – Completed Research</option><option value="ctsi-7">CTSI Pilots/EAC – Research in Progress</option></select></label><label>Zoom <select id="builderZoom"><option value="fit">Fit poster</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button id="compareTemplates" type="button">Compare layouts</button><button id="downloadPoster" type="button">Download mockup PNG</button><button id="updateWorkspace" type="button" hidden>Update saved poster</button><button id="saveWorkspaceCopy" type="button">Save to My Posters</button><button id="backupDraft" type="button">Save editable draft</button><label class="builder-file-button">Open draft<input id="importDraft" type="file" accept=".json,application/json"></label></div>
+<p class="builder-notice">Choose from seven CTSI-based layouts. These are draft renderings; verify against the original PowerPoint before printing. Autosave keeps a recovery draft in this browser for your account. Use My Posters to save across devices or download an editable backup. The PNG is a mockup, not a print-ready poster.</p>
 <p id="builderMessage" class="builder-message" role="status" aria-live="polite"></p>
 <details id="articleImport" class="builder-checks">
 <summary><strong>Start from an article PDF</strong> · another way to build</summary>
@@ -43,5 +52,7 @@
 <section id="consistencyResults" class="builder-review" hidden aria-label="Assembled poster review"><h2>Poster consistency review</h2><p id="reviewStale" role="status"></p><div id="consistencyContent"></div></section>
 </main>
 <dialog id="templateDialog" class="builder-template-dialog"><h2>Compare CTSI layouts</h2><p>The same approved wording and figures appear in each layout. Choosing one rearranges sections; it does not rewrite content. Check text fit after switching.</p><div id="templateOptions"></div><button id="closeTemplateDialog" type="button">Close comparison</button></dialog>
-<script src="builder-core.js?v=7"></script><script src="builder.js?v=20261124-canvas"></script>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js" integrity="sha384-B5PXeUfgiegchZiX5iMRssMrHd9NfPhFnITob1HyW1CY76udptWpBsniaDsH/+BY" crossorigin="anonymous"></script>
+    <script src="account.js"></script>
+    <script src="builder-core.js?v=7"></script><script src="builder.js?v=accounts-1"></script>
 </body></html>

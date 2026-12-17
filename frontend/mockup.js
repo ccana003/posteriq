@@ -3,7 +3,7 @@ async function loadMockupImage(imageUrl) {
     // The normal <img> may already have cached this URL without CORS headers.
     // Use a distinct URL and a fresh CORS request before drawing on a canvas.
     const url = new URL(imageUrl, window.location.href);
-    url.searchParams.set("mockup", "1");
+    if (url.protocol !== "blob:") url.searchParams.set("mockup", "1");
     const response = await fetch(url.href, {mode: "cors", cache: "no-store"});
     if (!response.ok) {
         throw new Error("The poster image could not be loaded. Try the preview again.");

@@ -1,7 +1,6 @@
 /* Guided authoring. Approved text is stable until the author edits it. */
 (() => {
     const C = PosterBuilderCore;
-    const API = ["localhost", "127.0.0.1"].includes(location.hostname) ? "http://localhost:7071/api" : "https://posteriq-api-dme7bwfug7azd9h3.westus3-01.azurewebsites.net/api";
     const $ = id => document.getElementById(id);
     const node = (tag, text, className) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (className) n.className = className; return n; };
     let doc = C.createDocument(), selected = null, db = null, busy = false, saving = false, saveTimer, reviewRevision = null, storageUnsaved = false, backupRevision = -1;
@@ -26,19 +25,28 @@
         saveTimer = setTimeout(async () => {
             try {
                 if (!db) throw new Error("Storage unavailable");
-                const snapshot = structuredClone(doc);
+                const snapshot = {draft: structuredClone(doc), workspace};
                 await new Promise((resolve, reject) => {
                     const tx = db.transaction("drafts", "readwrite"); tx.objectStore("drafts").put(snapshot, "current");
                     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
                 });
-                if (snapshot.revision === doc.revision) { saving = false; storageUnsaved = false; $("saveStatus").textContent = "Saved on this browser and device"; }
+                if (snapshot.draft.revision === doc.revision) { saving = false; storageUnsaved = false; $("saveStatus").textContent = "Saved on this browser and device"; }
             } catch { saving = false; $("saveStatus").textContent = "Browser save unavailable — save an editable draft file"; }
         }, 100);
     }
-    async function openSaved() {
+    let workspace = null;
+    function setWorkspace(record) {
+        workspace = record ? {id: record.id, etag: record.etag} : null;
+        $("updateWorkspace").hidden = !workspace;
+        $("saveWorkspaceCopy").textContent = workspace ? "Save a copy" : "Save to My Posters";
+    }
+    async function openSaved(user) {
+        const params = new URLSearchParams(location.search);
+        const requested = params.get("workspace");
+        const startNew = params.get("new") === "1";
         try {
             db = await new Promise((resolve, reject) => {
-                const request = indexedDB.open("posteriq-builder", 1);
+                const request = indexedDB.open("posteriq-builder-" + user.id, 1);
                 request.onupgradeneeded = () => request.result.createObjectStore("drafts");
                 request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
             });
@@ -46,9 +54,22 @@
                 const request = db.transaction("drafts").objectStore("drafts").get("current");
                 request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
             });
-            if (saved) { doc = C.validateImport(saved); selected = doc.sections[0]?.id || null; }
+            if (saved) { doc = C.validateImport(saved.draft); setWorkspace(saved.workspace); selected = doc.sections[0]?.id || null; }
             $("saveStatus").textContent = saved ? "Draft restored from this device" : "Drafts save on this browser and device";
         } catch { $("saveStatus").textContent = "Browser storage unavailable — use Save editable draft"; }
+        if (requested || startNew) {
+            try {
+                if ((!doc.title && !doc.sections.length && !doc.authors && !doc.affiliations && !doc.event_requirements && !doc.audience) || confirm("Replace your browser recovery draft? Cancel to keep it and save a backup.")) {
+                    const record = requested ? await PosterAccount.json("/account/posters/" + encodeURIComponent(requested)) : null;
+                    doc = record ? C.validateImport(record.draft) : C.createDocument();
+                    setWorkspace(record);
+                    selected = doc.sections[0]?.id || null;
+                    scheduleSave();
+                    message(record ? "Opened from My Posters. Choose Update saved poster to save changes across devices." : "New poster started.");
+                }
+            } catch (error) { message(error.message, true); }
+            history.replaceState(null, "", location.pathname);
+        }
         syncSetup(); renderAll(); preloadImages();
     }
     function syncSetup() {
@@ -410,7 +431,7 @@
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), action === "article" ? 180000 : 120000);
         try {
-            const response=await fetch(`${API}/builder/${action}`,{method:"POST",headers:payload instanceof FormData ? {} : {"Content-Type":"application/json"},body:payload instanceof FormData ? payload : JSON.stringify(payload),signal:controller.signal});
+            const response=await PosterAccount.request(`/builder/${action}`,{method:"POST",headers:payload instanceof FormData ? {} : {"Content-Type":"application/json"},body:payload instanceof FormData ? payload : JSON.stringify(payload),signal:controller.signal});
             if(response.status===404)throw new Error("The builder API is not deployed yet. Deploy the latest Function App ZIP, then retry this step.");
             let data;
             try { data=await response.json(); } catch { throw new Error("The builder received an unexpected server response. Your saved draft is unchanged."); }
@@ -552,6 +573,25 @@
     });
     $("closeTemplateDialog").addEventListener("click",()=>$("templateDialog").close());
     function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    async function savePoster(update) {
+        const currentDoc = doc, revision = doc.revision;
+        const target = update ? workspace : null;
+        if (update && !target) return;
+        $("updateWorkspace").disabled = $("saveWorkspaceCopy").disabled = true;
+        try {
+            const draft = C.validateImport(structuredClone(doc));
+            const title = draft.short_title.trim() || draft.title.trim() || "Untitled poster";
+            const record = await PosterAccount.json("/account/posters" + (target ? "/" + target.id : ""),
+                target ? "PUT" : "POST", {title, draft}, target?.etag);
+            if (currentDoc !== doc) return;
+            setWorkspace(record);
+            scheduleSave();
+            message(revision === doc.revision ? "Saved to My Posters." : "Saved the earlier version. Update again to include your latest edits.");
+        } catch (error) { message(error.message, true); }
+        finally { $("updateWorkspace").disabled = $("saveWorkspaceCopy").disabled = false; }
+    }
+    $("updateWorkspace").addEventListener("click", () => savePoster(true));
+    $("saveWorkspaceCopy").addEventListener("click", () => savePoster(false));
     $("backupDraft").addEventListener("click",()=>{download(new Blob([JSON.stringify(doc,null,2)],{type:"application/json"}),C.exportName(doc,"draft"));backupRevision=doc.revision;message("Editable draft download started. It includes your source notes and figures.");});
     function figureImagesReady() {
         return doc.sections.filter(s=>s.kind==="figure"&&s.approved).every(s=>{
@@ -570,10 +610,10 @@
         const file=event.target.files[0];if(!file)return;
         try{if(file.size>10*1024*1024)throw new Error("The draft file must be under 10 MB.");const candidate=C.validateImport(JSON.parse(await file.text()));
             if(doc.sections.length&&!confirm("Replace the current poster with this draft? Save a backup first if needed."))return;
-            doc=candidate;selected=doc.sections[0]?.id||null;images.clear();changed();syncSetup();renderAll();preloadImages();$("consistencyResults").hidden=true;message("Editable draft opened.");
+            setWorkspace(null);doc=candidate;selected=doc.sections[0]?.id||null;images.clear();changed();syncSetup();renderAll();preloadImages();$("consistencyResults").hidden=true;message("Editable draft opened.");
         }catch(error){message(error.message,true);}finally{event.target.value="";}
     });
-    $("newPoster").addEventListener("click",()=>{if(!confirm("Start a new poster? Save an editable draft first to keep your current work."))return;doc=C.createDocument();selected=null;images.clear();changed();syncSetup();renderAll();$("consistencyResults").hidden=true;message("New poster started.");});
+    $("newPoster").addEventListener("click",()=>{if(!confirm("Start a new poster? Save an editable draft first to keep your current work."))return;setWorkspace(null);doc=C.createDocument();selected=null;images.clear();changed();syncSetup();renderAll();$("consistencyResults").hidden=true;message("New poster started.");});
     $("checkPoster").addEventListener("click",async()=>{
         if(!doc.sections.length||doc.sections.some(s=>!s.approved)){message("Approve each section (or remove unused ones) before reviewing the assembled poster.",true);return;}
         if(!figureImagesReady()){message("Wait for the figure images to load, or replace an unavailable figure before review.",true);return;}
@@ -654,6 +694,7 @@
         figures.forEach(figure=>additions.push({...sectionDefaults({id:crypto.randomUUID(),title:figure.label,purpose:"Show article evidence; verify the original caption.",question:"What does this image show? Supply its caption and confirm it is complete."}),kind:"figure",imageData:figure.imageData,caption:(figure.caption||""),figure_description:(figure.caption||""),source_filename:articleResult.source_filename,source_page:figure.page,source_excerpts:[]}));
         const totalImageSize=[...(replacing?[]:doc.sections),...additions].reduce((n,s)=>n+(s.imageData||"").length,0);
         if(totalImageSize>8*1024*1024){$("articleStatus").textContent="Choose fewer image candidates to keep the editable draft under its size limit.";return;}
+        if(replacing) setWorkspace(null);
         if(replacing)doc={...C.createDocument(),title:oldDoc.title,short_title:oldDoc.short_title,authors:oldDoc.authors,affiliations:oldDoc.affiliations,poster_type:oldDoc.poster_type,audience:oldDoc.audience,event_requirements:oldDoc.event_requirements,width_in:oldDoc.width_in,height_in:oldDoc.height_in,template:oldDoc.template};
         if($("articleUseMetadata").checked){doc.short_title="";doc.title=articleResult.title.slice(0,500);doc.authors=articleResult.authors.slice(0,2000);doc.affiliations=articleResult.affiliations.slice(0,3000);}
         const previous=doc.sections;
@@ -670,5 +711,7 @@
         $("sectionEditor").scrollIntoView({behavior:"smooth"});
     });
     window.addEventListener("beforeunload",event=>{if(saving||(storageUnsaved&&backupRevision!==doc.revision)){event.preventDefault();event.returnValue="";}});
-    openSaved();
+    const main = document.querySelector("main");
+    main.inert = true;
+    PosterAccount.ready.then(openSaved).finally(() => { main.inert = false; });
 })();

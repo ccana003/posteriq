@@ -4,7 +4,10 @@ PosterIQ is an AI-guided research poster review application. Researchers will be
 
 ## Current milestone
 
-The initial backend is an Azure Functions application running on Python 3.12.
+PosterIQ uses Microsoft sign-in and a separate Python 3.12 Azure Function App.
+See the [account integration and staging checklist](docs/account-integration.md)
+for delegated API access, first administrator setup, My Posters and testing.
+The existing Static Web App login configuration is preserved.
 
 ### Health endpoint
 
@@ -132,26 +135,25 @@ replacements return to the editor as **unapproved** drafts. The review is marked
 out of date after any poster change. AI output does not certify scientific
 validity; authors must verify wording, figures, citations and requirements.
 
-Drafts, including source notes and figures, save in IndexedDB on the current
-browser/device. They are not saved in an account or synchronized across devices.
+Use **Save to My Posters** to keep an editable draft in your account. Choose
+**Update saved poster** to save subsequent edits or **Save a copy** for a new version.
+Autosave keeps one local recovery draft per account on this device.
 Use **Save editable draft** to download a JSON backup, and **Open draft** to
 restore it elsewhere. The PNG export is a 1200-pixel-wide mockup, not a
 print-ready or editable publication file. Figures are resized to a maximum
-1600-pixel edge for this preview. SVG/PDF/PowerPoint export, supplied templates,
-authenticated account storage and collaborative editing are future work.
+1600-pixel edge for this preview. SVG/PDF/PowerPoint export and collaborative editing are future work.
 
 ### Builder API and deployment
 
 The new `POST /api/builder/{action}` route supports `plan`, `draft` and `review`.
-It uses existing OpenAI and knowledge-storage configuration; no new secrets or
-Azure services are required. Requests are stateless and bounded to 10 MB. Failed
+It uses the delegated API token and existing OpenAI and knowledge settings. Requests are stateless and bounded to 10 MB. Failed
 AI actions leave the browser document unchanged. Numerical values introduced by
 AI drafts are checked against supplied notes; this does not replace semantic or
-scientific review. Source images are kept locally; final review sends the poster
+scientific review. Saved account drafts include selected figures. Final review sends the poster
 rendering instead of duplicating every figure in the request.
 
 Deploy the new Function App ZIP before testing AI actions in the new PR preview.
-The ZIP builder includes `poster_builder.py` and validates all eight Functions.
+The ZIP builder includes `poster_builder.py` and validates all 16 Functions.
 The static frontend deploys separately through the existing workflow. Add the
 new PR preview's exact origin to Function App CORS while retaining current
 origins, as for the previous PR. Do not merge until the deployed AI flow has been
@@ -168,7 +170,7 @@ python tests/browser_mockup.py
 
 The browser checks use deterministic AI fixtures, so they validate UI behavior
 and data handling without claiming to validate live AI quality. GitHub Actions
-runs both browser workflows in Chromium as well as deployment-package checks.
+runs the browser workflows in Chromium as well as deployment-package checks.
 
 ### Start from an article PDF
 
@@ -193,7 +195,7 @@ images remain unchecked candidates. Verify all axes, legends, panels and caption
 before approval; detection is heuristic and Add figure remains available for
 missing figures or replacement crops. Scanned/image-only PDFs are explicitly rejected with guidance to use
 a searchable/OCR version. The uploaded PDF is processed transiently rather than
-stored in Blob Storage; retained excerpts and selected images save locally with
+stored in Blob Storage; retained excerpts and selected images save with
 the editable poster. The article proposal uses the existing OpenAI deployment.
 
 `POST /api/builder/article` accepts multipart form data (`file`, `focus`,
@@ -223,8 +225,5 @@ template comparison, consistency-review image and PNG export use the same render
 ## Knowledge Manager editing
 
 Add, edit and delete curated guidance, including internally developed standards.
-For testing without sign-in, explicitly set `POSTERIQ_KNOWLEDGE_ALLOW_ANONYMOUS_WRITES=true`
-on the Function App. Protected editing remains the default and uses Microsoft
-Entra editor roles. Both modes use the existing private knowledge container. See
-[configuration, concurrency and manual deployment instructions](docs/knowledge-manager.md).
-Public knowledge reads, poster review and poster building retain their existing behavior.
+Access requires a Guidance Manager, Administrator or Super Administrator role
+for both reads and writes. See [guidance storage and versioning](docs/knowledge-manager.md).

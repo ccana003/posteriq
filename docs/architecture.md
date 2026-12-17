@@ -39,4 +39,4 @@ PosterIQ will ground feedback in curated standards rather than relying solely on
 
 ### Security
 
-Authentication, authorization, upload validation, data retention, and research-data handling requirements will be finalized before production use.
+The [account integration guide](account-integration.md) covers Microsoft sign-in, API token validation, server-side roles and owner-scoped storage. Confirm institutional retention and research-data handling requirements before production use.
