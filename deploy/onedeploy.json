@@ -8,7 +8,7 @@
       "apiVersion": "2022-09-01",
       "location": "westus3",
       "properties": {
-        "packageUri": "https://raw.githubusercontent.com/ccana003/posteriq/2a0690ee6da76b06dee663696ff23e790c4b9f16/deploy/released-package.zip",
+        "packageUri": "https://raw.githubusercontent.com/ccana003/posteriq/a3c55626811e46118de669192c9942f037e53c00/deploy/released-package.zip",
         "remoteBuild": true
       }
     }
